@@ -34,8 +34,8 @@
 -- | -- | --
 charset | utf-8 | 인코딩 설정
 end_of_line | lf | 개행 문자 설정 (Linux/Mac 표준)
-indent_style | tab | 들여쓰기 방식
-indent_size | 1 | 들여쓰기 크기
+indent_style | space | 들여쓰기 방식
+indent_size | 4 | 들여쓰기 크기
 insert_final_newline | true | 파일 끝에 빈 줄 추가
 trim_trailing_whitespace | true | 라인 끝 불필요한 공백 제거
 max_line_length | 120 | 최대 라인 길이 제한
