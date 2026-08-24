@@ -34,8 +34,8 @@
 -- | -- | --
 charset | utf-8 | 인코딩 설정
 end_of_line | lf | 개행 문자 설정 (Linux/Mac 표준)
-indent_style | space | 들여쓰기 방식
-indent_size | 4 | 들여쓰기 크기
+indent_style | tab | 들여쓰기 방식
+indent_size | 1 | 들여쓰기 크기
 insert_final_newline | true | 파일 끝에 빈 줄 추가
 trim_trailing_whitespace | true | 라인 끝 불필요한 공백 제거
 max_line_length | 120 | 최대 라인 길이 제한
@@ -48,7 +48,7 @@ max_line_length | 120 | 최대 라인 길이 제한
 변수명 및 메서드명 | camelCase (예: `findIssueById`)
 상수명 | UPPER_SNAKE_CASE (예: `MAX_RETRY_COUNT`)
 패키지명 | 소문자 연속 사용 (예: `com.zipsai.domain.issue`)
-탭 사용 | 금지 (Space 4칸 사용)
+탭 사용 | 허용
 줄 바꿈 | 클래스, 메서드 선언 및 로직 단락 구분 시 빈 줄 1줄 사용
 최대 라인 길이 | 120자
 제어문 블록 {} | K&R 스타일 (선언부와 같은 줄에 `{` 시작)
