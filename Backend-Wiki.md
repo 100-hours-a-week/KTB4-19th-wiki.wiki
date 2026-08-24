@@ -115,7 +115,7 @@ OpenAI API를 활용하여 접수된 민원 텍스트를 자동 요약하고 DB�
 <br />
 
 ## ERD
-> ERD 도메인 모델링 링크: [zipsAI ERD Diagram (dbdiagram.io)](https://dbdiagram.io)
+> ERD 도메인 모델링 링크: [zipsAI ERD Diagram (erdcloud)](https://www.erdcloud.com/d/wTuouLBimEmBRJwdJ)
 
 <br />
 
