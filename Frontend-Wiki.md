@@ -113,7 +113,7 @@
 
 | 라이브러리 | 역할 / 설명 |
 |------------|------------------|
-| React / Next.js | 프론트엔드 프레임워크 |
+| React  | 프론트엔드 프레임워크 |
 | TypeScript | 정적 타입 타이핑 지원 |
 | TanStack Query (React Query) | 서버 상태 관리 및 민원 API 캐싱 |
 | Zustand | 전역 상태 관리 (유저 정보, UI 상태 등) |
