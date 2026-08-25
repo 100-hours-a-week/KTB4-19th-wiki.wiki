@@ -22,6 +22,8 @@
 | 스프린트 | 우선순위 | 업무명 | 플래닝 포인트 | 사람 | 이유 |
 | --- | --- | --- | ---: | --- | --- |
 | Sprint 1 | P0 | 인프라·배포 환경 구축 | 5 | max.lim | 개발·배포 파이프라인 기반 마련 |
+| Sprint 2 | P1 | AI 파이프라인 및 모니터링 환경 구축 | 5 | max.lim | AI 모델 서버 연동 및 시스템 모니터링 |
+| Sprint 3 | P0 | 최종 운영 배포 및 부하 테스트 | 5 | max.lim | 안정적인 서비스 상용화 및 운영 최적화 |
 
 ### russell.kang
 
@@ -30,8 +32,8 @@
 | Sprint 1 | P0 | 건물 등록·입주민 초대 (PB-01) | 5 | russell.kang | 서비스의 기본 단위 |
 | Sprint 1 | P0 | 시설 민원 접수 (PB-03) | 5 | russell.kang | 사진 포함 민원 등록 기능 |
 | Sprint 1 | P0 | 민원 상태 관리 (PB-04) | 5 | russell.kang | 접수·처리 중·완료 상태 관리 |
-| Sprint 3 | P1 | 다중 건물 관리 (PB-08) | 5 | russell.kang | 관리자가 여러 건물을 한 계정에서 관리 |
-| Sprint 3 | P1 | 통합 대시보드 (PB-09) | 8 | russell.kang | 긴급 민원·반복 문제·점검 일정 통합 확인 |
+| Sprint 2 | P1 | 다중 건물 관리 (PB-08) | 5 | russell.kang | 관리자가 여러 건물을 한 계정에서 관리 |
+| Sprint 2 | P1 | 통합 대시보드 (PB-09) | 8 | russell.kang | 긴급 민원·반복 문제·점검 일정 통합 확인 |
 | Sprint 3 | P2 | 입주민 커뮤니티 (PB-10) | 5 | russell.kang | 입주민 간 정보 공유 |
 
 ### luna.kim
@@ -40,8 +42,8 @@
 | --- | --- | --- | ---: | --- | --- |
 | Sprint 1 | P0 | 건물 등록·입주민 초대 (PB-01) | 5 | luna.kim | 서비스의 기본 단위 |
 | Sprint 1 | P0 | 공지사항 관리 (PB-02) | 3 | luna.kim | 관리자·입주민 간 소통 |
-| Sprint 3 | P1 | 다중 건물 관리 (PB-08) | 5 | luna.kim | 관리자가 여러 건물을 한 계정에서 관리 |
-| Sprint 3 | P1 | 통합 대시보드 (PB-09) | 8 | luna.kim | 긴급 민원·반복 문제·점검 일정 통합 확인 |
+| Sprint 2 | P1 | 다중 건물 관리 (PB-08) | 5 | luna.kim | 관리자가 여러 건물을 한 계정에서 관리 |
+| Sprint 2 | P1 | 통합 대시보드 (PB-09) | 8 | luna.kim | 긴급 민원·반복 문제·점검 일정 통합 확인 |
 | Sprint 3 | P2 | 입주민 커뮤니티 (PB-10) | 5 | luna.kim | 입주민 간 정보 공유 |
 
 ### mark.park
@@ -51,14 +53,15 @@
 | Sprint 1 | P0 | 공지사항 관리 (PB-02) | 3 | mark.park | 관리자·입주민 간 소통 |
 | Sprint 1 | P0 | 시설 민원 접수 (PB-03) | 5 | mark.park | 사진 포함 민원 등록 기능 |
 | Sprint 1 | P0 | 민원 상태 관리 (PB-04) | 5 | mark.park | 접수·처리 중·완료 상태 관리 |
-| Sprint 3 | P1 | 통합 대시보드 (PB-09) | 8 | mark.park | 긴급 민원·반복 문제·점검 일정 통합 확인 |
+| Sprint 2 | P1 | 통합 대시보드 (PB-09) | 8 | mark.park | 긴급 민원·반복 문제·점검 일정 통합 확인 |
 | Sprint 3 | P2 | 입주민 커뮤니티 (PB-10) | 5 | mark.park | 입주민 간 정보 공유 |
+| Sprint 3 | P0 | 서비스 통합 테스트 및 QA | 5 | mark.park | 전체 모듈 연동 확인 및 버그 수정 |
 
 ### linda.hwang
 
 | 스프린트 | 우선순위 | 업무명 | 플래닝 포인트 | 사람 | 이유 |
 | --- | --- | --- | ---: | --- | --- |
-| Sprint 2 | P1 | AI 민원 분석 (PB-05) | 8 | linda.hwang | 사진·설명 기반 문제 유형·긴급도 판단 |
+| Sprint 1 | P1 | AI 민원 분석 (PB-05) | 8 | linda.hwang | 사진·설명 기반 문제 유형·긴급도 판단 |
 | Sprint 2 | P1 | 유사 민원 그룹화 (PB-06) | 8 | linda.hwang | 반복 문제 및 공통 원인 파악 |
 | Sprint 2 | P1 | RAG 생활정보 챗봇 (PB-07) | 8 | linda.hwang | 공지·매뉴얼 기반 질의응답 |
 | Sprint 3 | P2 | 시설 이상 예측 (PB-11) | 8 | linda.hwang | 수도·전기 사용량 기반 이상 감지 |
@@ -67,7 +70,7 @@
 
 | 스프린트 | 우선순위 | 업무명 | 플래닝 포인트 | 사람 | 이유 |
 | --- | --- | --- | ---: | --- | --- |
-| Sprint 2 | P1 | AI 민원 분석 (PB-05) | 8 | kaia.baek | 사진·설명 기반 문제 유형·긴급도 판단 |
+| Sprint 1 | P1 | AI 민원 분석 (PB-05) | 8 | kaia.baek | 사진·설명 기반 문제 유형·긴급도 판단 |
 | Sprint 2 | P1 | 유사 민원 그룹화 (PB-06) | 8 | kaia.baek | 반복 문제 및 공통 원인 파악 |
 | Sprint 2 | P1 | RAG 생활정보 챗봇 (PB-07) | 8 | kaia.baek | 공지·매뉴얼 기반 질의응답 |
 | Sprint 3 | P2 | 시설 이상 예측 (PB-11) | 8 | kaia.baek | 수도·전기 사용량 기반 이상 감지 |
