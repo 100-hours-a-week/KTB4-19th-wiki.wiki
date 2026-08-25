@@ -28,11 +28,11 @@
 ### russell.kang
 
 | 스프린트 | 우선순위 | 업무명 | 플래닝 포인트 | 사람 | 이유 |
-| --- | --- | --- | ---: | ----- | --- |
+| --- | --- | --- | ---: | --- | --- |
 | Sprint 1 | P0 | 건물 등록·입주민 초대 (PB-01) | 5 | russell.kang | 서비스의 기본 단위 |
 | Sprint 1 | P0 | 시설 민원 접수 (PB-03) | 5 | russell.kang | 사진 포함 민원 등록 기능 |
 | Sprint 2 | P1 | 다중 건물 관리 (PB-08) | 5 | russell.kang | 관리자가 여러 건물을 한 계정에서 관리 |
-| Sprint 2 | P1 | 통합 대시보드 (PB-09) | 8 | russell.kang | 긴급 민원·반복 문제·점검 일정 통합 확인 |
+| Sprint 2 | P1 | 통합 대시보드 (PB-09) | 8 | russell.kang | 긴급 민원·반복 문제·점검일정 통합확인 |
 | Sprint 3 | P2 | 입주민 커뮤니티 (PB-10) | 5 | russell.kang | 입주민 간 정보 공유 |
 | Sprint 3 | P0 | 백엔드 퍼포먼스 튜닝 및 QA | 5 | russell.kang | API 응답속도 최적화 및 전체 검수 |
 
