@@ -65,7 +65,7 @@
 | Agent Evaluation Pipeline 및 Task Success·Tool Selection 평가 | 11/9 ~ 11/13 | kaia.baek, linda.hwang |
 | V3 Insight→추천→Action E2E 검증 및 최종 배포 안정화 | 11/12 ~ 11/13 | kaia.baek, linda.hwang |
 
-# 스프린트 백로그
+# 백엔드
 
 ## V1 — 핵심 서비스 기능 MVP
 
