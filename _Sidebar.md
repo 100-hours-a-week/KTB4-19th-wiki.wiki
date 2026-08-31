@@ -18,14 +18,14 @@
 
 ## 프로젝트 구조설계
 
-### 🗒️ FRONTEND
+### FRONTEND
 
 
-### ⚙️ BACKEND
+### BACKEND
 
-### 🤖 AI
+### AI
 
-### ☁️ CLOUD
+### CLOUD
 
 - [[초기 서비스 규모 설계]]
 - [[EC2 + Docker Compose 초기 배포 설계]]
