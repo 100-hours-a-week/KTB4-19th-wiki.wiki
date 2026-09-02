@@ -23,6 +23,8 @@
 
 ### BACKEND
 
+-[[ERD 설계]]
+
 ### AI
 
 ### CLOUD
