@@ -23,7 +23,6 @@
   * 따라서 기존 `Notifications` 테이블에 존재하던 **읽음 여부(`is_read`), 읽은 시각(`read_at`), 삭제 여부(`deleted_at`)** 필드를 `User_notifications` 연결 테이블로 이전하여 개별 사용자의 독립적인 상태 업데이트를 보장하도록 설계했습니다.
 
 #### 컬럼 목록
-#### 컬럼 목록
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;논리명&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 물리명 | 데이터 타입 | NULL 허용 | 기본값 | 제약조건 | 설명 |
 | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
 | 수신알림 ID | user_noti_id | BIGINT | N | AUTO_INCREMENT | PRIMARY KEY | 사용자 수신 알림 식별자 |
