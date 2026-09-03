@@ -2,29 +2,29 @@
 
 ### 배경과 설계 목표
 
-집사이(zipsAI)는 관리 시스템에 익숙하지 않은 입주민과, 불완전한 민원을 반복 확인해야 하는 관리자를 위한 생활 관리 서비스다.
+집사이(zipsAI)는 입주민이 일상어와 사진으로 불편을 설명하고, 관리자는 누적 민원에서 건물 단위의 공통 이슈 후보를 확인하는 주거 관리 서비스다.
 
-입주민은 “물이 안 나와요”라고 짧게 말하거나 사진만 올릴 수 있다. 이때 발생 위치·증상 등 처리에 필요한 정보가 충분하지 않으면 관리자가 다시 질문해야 하고, 민원 접수는 늦어진다. 건물 공지, 분리수거 규칙, 주차·관리 규정도 여러 문서에 흩어져 있어 입주민이 직접 필요한 정보를 찾기 어렵다.
+AI는 실시간 대화에서 입력을 질의·민원·추가 확인으로 분기해 건물 문서 근거를 찾아 답하거나 민원 초안을 완성한다. 또한 Backend가 정기 배치로 구성한 민원 근거 묶음을 해석해, 관리자가 확인할 공통 이슈 후보를 제안한다.
 
-집사이의 AI API는 입주민에게 정해진 민원 양식을 요구하는 대신, 자연어와 사진에서 필요한 정보를 단계적으로 수집해 확인 가능한 민원 초안으로 정리한다. 또한 건물 정보 질의에는 문서 근거를 함께 제공하고, 근거가 없을 때는 답변을 추정하지 않는다.
+AI는 민원을 직접 접수하거나 관리 상태를 변경하지 않는다. Service Backend가 인증·대화 상태·민원 저장·Insight Snapshot 저장을 담당하고, AI FastAPI는 근거 기반 응답과 분석 결과만 반환한다.
 
 ---
 
 ## 1. 설계한 API의 엔드포인트 목록과 기능 설명
 
-### API 목록
+### API 엔드포인트 목록
 
 | 구분 | Method | Endpoint | 호출 주체 | 기능 | 정상 결과 |
 | --- | --- | --- | --- | --- | --- |
-| **AI 대화** | `POST` | `/api/v1/ai/converse` | Service Backend | 메시지 의도를 분류하고 민원 분석 또는 RAG를 수행 | 공통 `ConverseResponse` |
-| **AI 인사이트 생성** | `POST` | `/api/v1/ai/insights/generate` | Service Backend의 인사이트 배치 워커 | 매일 00:00 KST에 Backend가 집계한 후보군을 근거 기반 관리자 인사이트로 변환 | `InsightGenerationResponse` |
-| **상태 확인** | `GET` | `/health` | 내부 운영 환경 | AI API와 필수 의존성의 준비 상태 확인 | `200` 또는 `503` |
+| 대화 진입점 | `POST` | `/api/v3/ai/converse` | Service Backend | 실시간 질의·민원·추가 확인 대화를 처리하고 다음 상태를 반환 | `ConverseResponse` |
+| AI 인사이트 생성 | `POST` | `/api/v3/ai/insights/generate` | 인사이트 배치 워커 | 민원 근거 묶음에서 관리자 확인용 공통 이슈 후보를 생성 | `InsightGenerationResponse` |
+| 상태 확인 | `GET` | `/health` | 로드밸런서·모니터링 | AI 서버와 필수 의존성의 준비 상태 확인 | `200` 또는 `503` |
 
 ---
 
-## 2. API의 입/출력 형식
+## 2. API의 입력과 출력 형식
 
-### (1) AI 대화 — `POST /api/v1/ai/converse`
+### (1) 대화 진입점 — `POST /api/v3/ai/converse`
 
 #### 입력
 
@@ -33,11 +33,14 @@
   "trace_id": "01JQ7X8K2M-001",
   "conversation_id": "conv-001",
   "building_id": 1,
-  "current_intent": null,
-  "resident_context": { "unit_id": 302 },
+  "current_route": null,
+  "conversation_state": null,
+  "resident_context": { "unit_id": 57 },
   "message": {
+    "message_id": "msg-001",
     "text": "물이 안 들어와요",
-    "image_urls": []
+    "image_urls": [],
+    "user_action": null
   },
   "conversation_history": [],
   "complaint_draft": null
@@ -46,502 +49,425 @@
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `trace_id` | string | O | Backend가 생성하는 요청 추적 ID |
-| `conversation_id` | string | O | Backend가 관리하는 대화 식별자 |
-| `building_id` | integer | O | RAG 검색 범위를 제한하는 건물 ID |
-| `current_intent` | `complaint` \| `knowledge_query` \| `fallback` \| null | X | 직전 응답의 의도. 첫 턴은 `null` |
-| `resident_context` | `{ unit_id: integer }` / null | X | 민원 위치 보완에만 쓰는 최소 세대 정보. 사용자 ID는 AI에 전달하지 않음 |
-| `message.text` | string / null | O | 현재 사용자 텍스트. 사진만 보낼 때는 `null` |
-| `message.image_urls` | string[] | O | Backend가 검증·업로드한 단기 접근 URL. 이미지가 없으면 `[]` |
-| `conversation_history` | object[] | X | 최근 대화 또는 요약된 대화 맥락 |
-| `complaint_draft` | object / null | X | Backend가 저장한 이전 민원 초안 |
+| `trace_id` | string | O | Backend가 AI 호출마다 생성하는 추적 ID. 응답에도 동일하게 반환 |
+| `conversation_id` | string | O | 대화 이력과 진행 중인 민원 초안을 연결하는 대화 세션 ID |
+| `building_id` | integer | O | RAG 문서 검색 범위와 서비스 컨텍스트를 위한 건물 ID |
+| `current_route` | `complaint` \| `knowledge` \| `clarify` \| null | X | 아직 끝나지 않은 대화 흐름의 경로. 일반 질의가 끝났다면 `null` |
+| `conversation_state` | `collecting` \| `action_selection` \| `guiding` \| `ready_to_confirm` \| `awaiting_inquiry_consent` \| `clarifying` \| null | X | 진행 중인 경로의 상태. `current_route=null`이면 `null` |
+| `resident_context.unit_id` | integer / null | X | 인증·권한 확인 후 Backend가 주입하는 세대 식별자 |
+| `message.message_id` | string | O | 이번 메시지의 Backend 저장 ID. 재시도·중복 처리와 이미지 출처 추적에 사용 |
+| `message.text` | string / null | 조건부 O | 이번 턴의 사용자 텍스트 |
+| `message.image_urls` | string[] | 조건부 O | 이번 턴에 새로 첨부된 이미지 URL 목록. 없으면 `[]` |
+| `message.user_action` | `REQUEST_GUIDE` \| `REQUEST_REGISTER` \| null | 조건부 O | FE의 선택 버튼 입력. 일반 텍스트 입력이면 `null` |
+| `conversation_history` | object[] | X | 최근 N턴 또는 요약된 대화 맥락. 현재 메시지는 넣지 않음 |
+| `complaint_draft` | `ComplaintDraft` / null | X | Backend가 저장한 진행 중 민원 초안. 민원 경로에서만 전달 |
 
-**입력 규칙**
+`message.text`, `message.image_urls`, `message.user_action` 중 하나 이상은 필수다. `current_route`는 직전 응답의 경로를 무조건 전달하는 값이 아니라, 아직 끝나지 않은 흐름이 있을 때만 전달한다.
 
-- `message.text`가 빈 문자열이 아니거나 `message.image_urls`가 1개 이상이어야 한다.
-- `conversation_history`의 항목은 `{ "role": "user" | "assistant", "text": string }` 형식이다.
-- 민원 수집 중에는 Backend가 이전 `intent`와 `complaint_draft`를 다시 전달한다.
-- AI가 다른 의도로 전환해도 Backend는 기존 초안을 지우지 않으며, `intent = complaint` 응답만 현재 초안을 갱신한다.
-
-#### 출력 — 민원 정보 수집 예시 
+#### 출력
 
 ```json
 {
-  "message": "AI_RESPONSE_SUCCESS",
+  "message": "ai_response_success",
   "data": {
-    "trace_id": "01JQ7X8K2M-001",
-    "intent": "complaint",
-    "state": "collecting",
-    "reply": "불편을 드려 죄송합니다. 물이 나오지 않는 위치를 알려주세요.",
-    "next_action": "ASK_USER",
+    "route": "complaint",
+    "requested_action": "register",
+    "next_state": "ready_to_confirm",
+    "reply": "A동 3층 욕실의 단수 민원으로 접수할까요?",
     "result": {
-      "complaint_draft": {
-        "issue_type": "FACILITY",
-        "location": null,
-        "description": "세대 내 물이 나오지 않음"
+      "draft_patch": {
+        "issue_type": "water_supply",
+        "location": "A동 3층 욕실",
+        "symptom": "온수가 나오지 않음"
       },
-      "missing_fields": ["location"]
+      "missing_fields": [],
+      "citations": [],
+      "has_sufficient_evidence": null,
+      "image_analysis": null
     },
+    "trace_id": "01JQ7X8K2M-001",
     "meta": {
-      "model_id": "gemini-2.5-flash-lite",
-      "timing_ms": { "total": 1490 }
+      "model": "gemini-2.5-flash-lite",
+      "timing_ms": 842
     }
   }
 }
 ```
 
-| 공통 필드 | 타입 | 설명 |
-| --- | --- | --- |
-| `data.trace_id` | string | 요청의 `trace_id`를 그대로 반환 |
-| `data.intent` | enum | `complaint`, `knowledge_query`, `fallback` |
-| `data.state` | enum | 현재 대화 처리 상태 |
-| `data.reply` | string | FE 채팅창에 표시할 문구 |
-| `data.next_action` | enum | `ASK_USER`, `CONFIRM_WITH_USER`, `ANSWER_QUESTION` |
-| `data.result` | object | 의도별 구조화 결과 |
-| `data.meta` | object | 모델·처리 시간 등 운영용 정보. 기본적으로 FE에 전달하지 않음 |
-
-#### 응답 상태와 화면 동작
-
-| intent | state | `result` 형식 | FE 동작 |
-| --- | --- | --- | --- |
-| `complaint` | `collecting` | `complaint_draft`, `missing_fields` | 추가 질문 표시 |
-| `complaint` | `ready_to_create` | 완성된 `complaint_draft` | 민원 확인 카드 표시 |
-| `knowledge_query` | `answered` | `citations[]` | 답변과 근거 문서 표시 |
-| `knowledge_query` | `no_evidence` | 빈 `citations[]` | 근거 부족 안내 표시 |
-| `fallback` | `clarifying` | `{}` | 사용 목적 확인 질문 표시 |
-
-`complaint_draft`는 아래 세 필드로 구성한다. 수집 중인 필드는 `null`일 수 있으며, V1에서는 세 필드가 모두 채워져야 `ready_to_create`가 된다.
-
-| 필드 | 타입 | 규칙 |
-| --- | --- | --- |
-| `issue_type` | enum / null | `FACILITY`, `CLEANLINESS`, `NOISE`, `SECURITY`, `OTHER` |
-| `location` | string / null | 민원 발생 장소. 예: `302호 욕실`, `지하 1층 주차장` |
-| `description` | string / null | 사용자가 말하거나 사진에서 확인한 문제 설명 |
-
-`knowledge_query`의 `result.citations`는 아래 형식이다. `answered`에서는 1개 이상, `no_evidence`에서는 빈 배열을 반환한다.
-
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `document_id` | string | 근거가 된 건물 문서 식별자 |
-| `title` | string | FE에 표시할 문서 제목 |
-| `excerpt` | string | 답변을 뒷받침하는 짧은 발췌문 |
+| `route` | `complaint` \| `knowledge` \| `clarify` | AI가 처리한 현재 경로 |
+| `requested_action` | `guide` \| `register` \| `unknown` \| null | 사용자가 선택했거나 AI가 파악한 요청 목적 |
+| `next_state` | 상태 enum / null | Backend가 다음 턴에 전달할 대화 상태 |
+| `reply` | string | FE에 표시할 응답 문구 |
+| `result.draft_patch` | object / null | 기존 `complaint_draft`에 병합할 변경분 |
+| `result.missing_fields` | string[] | 민원 접수 전 추가로 받아야 하는 필드 |
+| `result.citations` | array | 질의 답변에 사용한 건물 문서 근거 |
+| `result.has_sufficient_evidence` | boolean / null | 질의 답변 근거의 충분성 |
+| `result.image_analysis` | object / null | 사진이 있는 경우의 증상·위험 신호·OCR 관찰 결과 |
+| `trace_id` | string | 요청과 동일한 추적 ID |
 
-#### 오류 응답
+#### 대화 상태 규칙
 
-```json
-{
-  "error": {
-    "code": "INVALID_MESSAGE",
-    "message": "text 또는 image_urls 중 하나 이상이 필요합니다.",
-    "trace_id": "01JQ7X8K2M-001"
-  }
-}
-```
-
-| HTTP | 오류 코드 | 발생 조건 | Backend 대응 |
+| 상황 | `route` | `next_state` | Backend 처리 |
 | --- | --- | --- | --- |
-| `400` | `INVALID_MESSAGE` | 텍스트와 이미지가 모두 비어 있음 | 입력 요청 |
-| `401` | `UNAUTHORIZED_CALLER` | 내부 서비스 토큰 없음·만료 | 호출 차단·보안 로그 |
-| `422` | `INVALID_SCHEMA` | 필드 타입·필수값이 스키마와 불일치 | 요청 데이터 수정 |
-| `502` | `DEPENDENCY_FAILURE` | LLM 또는 Vector DB 호출 실패 | 재시도 또는 장애 안내 |
-| `504` | `AI_TIMEOUT` | AI 처리 시간 초과 | 재시도 안내 |
+| 민원 필수 정보가 부족함 | `complaint` | `collecting` | `draft_patch`를 저장하고 부족한 정보만 재질문 |
+| 안내·접수 목적 확인 | `complaint` | `action_selection` | 선택 버튼 표시 |
+| 근거 기반 안내 제공 | `complaint` 또는 `knowledge` | `guiding` 또는 `null` | 안내와 `citations` 표시 |
+| 민원 초안 완성 | `complaint` | `ready_to_confirm` | 접수 확인 카드 표시 |
+| 질의 근거 부족 | `clarify` | `awaiting_inquiry_consent` | 추가 확인 또는 민원 전환 동의 요청 |
+| 입력 의도 불명확 | `clarify` | `clarifying` | 짧은 확인 질문 표시 |
 
-`no_evidence`는 오류가 아닌 정상 `200` 응답이다. 건물 문서에 근거가 없으면 답변을 추정해 만들지 않는다.
+AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 Backend가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
 
-### (2) AI 인사이트 생성 — `POST /api/v1/ai/insights/generate`
+---
 
-이 API는 관리자 화면이 직접 호출하지 않는다. Service Backend의 스케줄러가 **매일 12:00 KST**에 인사이트 배치 워커를 실행하고, 워커가 기간 집계 결과를 이 API에 전달한다. 민원 접수·상태 변경·해결은 RDB에만 즉시 반영되며, 인사이트에는 다음 정오 배치에서 반영된다.
+### (2) AI 인사이트 생성 — `POST /api/v3/ai/insights/generate`
 
 #### 입력
 
 ```json
 {
   "building_id": 1,
-  "analysis_period": {
-    "from": "2026-08-06",
-    "to": "2026-09-03"
-  },
-  "scheduled_at": "2026-09-03T12:00:00+09:00",
-  "data_version": "complaints-v42",
-  "metrics": {
-    "total_count": 18,
-    "status_counts": { "received": 5, "in_progress": 8, "resolved": 5 },
-    "issue_type_counts": [{ "issue_type": "water_supply", "count": 7 }],
-    "location_counts": [{ "location": "A동 3층", "count": 4 }]
-  },
-  "candidates": {
-    "attention": [
-      {
-        "candidate_id": "water-a3f",
-        "kind": "URGENT",
-        "location": "A동 3층",
-        "issue_type": "water_supply",
-        "complaint_count": 4,
-        "first_created_at": "2026-09-03T11:38:00+09:00",
-        "last_created_at": "2026-09-03T11:58:00+09:00",
-        "source_complaint_ids": [101, 104, 109, 114]
-      },
-      {
-        "candidate_id": "drain-a2line",
-        "kind": "DELAYED",
-        "location": "A타워 2라인",
-        "issue_type": "drain",
-        "pending_count": 3,
-        "oldest_created_at": "2026-09-01T08:00:00+09:00",
-        "source_complaint_ids": [91, 96, 99]
-      }
-    ],
-    "recurring": [
-      {
-        "candidate_id": "drain-a2line-repeat",
-        "location": "A타워 2라인",
-        "issue_type": "drain",
-        "occurrence_count": 5,
-        "period_weeks": 6,
-        "average_recurrence_days": 8,
-        "trend": "INCREASING",
-        "source_complaint_ids": [41, 53, 66, 79, 91]
-      }
-    ]
-  },
-  "related_resolution_cases": [
-    {
-      "candidate_id": "drain-a2line-repeat",
-      "cause_label": "배관 막힘",
-      "action_taken": "배관 세척",
-      "resolved_at": "2026-07-18T14:20:00+09:00"
+  "data_as_of": "2026-09-03T23:59:59+09:00",
+  "periods": {
+    "recent_7d": {
+      "from": "2026-08-28T00:00:00+09:00",
+      "to": "2026-09-03T23:59:59+09:00",
+      "complaints": [
+        {
+          "complaint_id": 41,
+          "location": "A동 2라인 302호 욕실",
+          "issue_type": "drain",
+          "description": "세면대 물이 천천히 내려가고 배수구 주변에 물이 고입니다.",
+          "image_observation": "배수구 주변 물 고임",
+          "created_at": "2026-09-01T10:00:00+09:00"
+        },
+        {
+          "complaint_id": 53,
+          "location": "A동 2라인 402호 욕실",
+          "issue_type": "drain",
+          "description": "욕실 배수구 물이 고여 잘 빠지지 않습니다.",
+          "image_observation": null,
+          "created_at": "2026-09-02T14:40:00+09:00"
+        }
+      ]
+    },
+    "previous_7d": {
+      "from": "2026-08-21T00:00:00+09:00",
+      "to": "2026-08-27T23:59:59+09:00",
+      "complaints": []
     }
-  ]
+  },
+  "resolution_history": {
+    "from": "2026-07-01T00:00:00+09:00",
+    "to": "2026-09-03T23:59:59+09:00",
+    "cases": []
+  }
 }
 ```
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `building_id` | integer | O | 분석 대상 건물 ID |
-| `analysis_period` | object | O | 이번 정오 배치가 집계한 기간 |
-| `scheduled_at` | datetime | O | 배치 실행 기준 시각. 매일 `12:00:00+09:00` |
-| `data_version` | string | O | 집계에 사용한 민원 데이터 버전 |
-| `metrics` | object | O | Backend가 계산한 전체·상태·유형·위치 집계값 |
-| `candidates.attention` | object[] | O | `URGENT` 또는 `DELAYED` 후보군 |
-| `candidates.recurring` | object[] | O | 반복·증가 후보군 |
-| `*.source_complaint_ids` | integer[] | O | 인사이트 근거를 추적하기 위한 민원 RDB ID 목록 |
-| `related_resolution_cases` | object[] | X | 해결 완료 민원에서 가져온 원인·조치 이력 |
+| `building_id` | integer | O | 인사이트를 생성할 건물 ID |
+| `data_as_of` | ISO-8601 datetime | O | 이번 분석에 포함된 데이터의 최신 기준 시각 |
+| `periods` | object | O | AI가 비교·해석할 두 기간의 민원 데이터 |
+| `periods.recent_7d` | object | O | 최근 완료된 7일간의 민원 데이터 |
+| `periods.previous_7d` | object | O | `recent_7d` 바로 이전의 완료된 7일간 민원 데이터. 최근 기간과 동일한 길이로 구성 |
+| `periods.*.from`, `periods.*.to` | ISO-8601 datetime | O | 각 분석 기간의 시작·종료 시각 |
+| `periods.*.complaints` | `ComplaintRecord[]` | O | 해당 기간에 접수된 민원 기록 목록 |
+| `complaints[].complaint_id` | integer | O | 원본 민원 ID |
+| `complaints[].location` | string / null | O | 민원 발생 위치 |
+| `complaints[].issue_type` | string / null | O | V1 민원 구조화 결과의 유형 |
+| `complaints[].description` | string | O | 개인정보를 마스킹한 민원 내용 또는 증상 설명 |
+| `complaints[].image_observation` | string / null | O | VLM이 관찰한 증상·에러코드. 없으면 `null` |
+| `complaints[].created_at` | ISO-8601 datetime | O | 민원 접수 시각 |
+| `resolution_history` | object | X | 과거 해결 완료 민원의 참고 이력. 사례가 없으면 `cases: []` |
+| `resolution_history.from`, `resolution_history.to` | ISO-8601 datetime | X | 해결 이력 조회 기간 |
+| `resolution_history.cases` | `ResolutionCase[]` | X | 관련 해결 사례 목록 |
+| `cases[].resolution_case_id` | integer | X | 해결 사례 ID |
+| `cases[].source_complaint_id` | integer | X | 해결된 원본 민원 ID |
+| `cases[].location`, `cases[].issue_type` | string / null | X | 해결 사례의 위치와 민원 유형 |
+| `cases[].resolution_summary`, `cases[].action_taken` | string / null | X | 해결 내용 요약과 실제 조치 |
+| `cases[].resolved_at` | ISO-8601 datetime | X | 해결 완료 시각 |
 
-**입력 규칙**
-
-- Backend가 매일 정오 전에 건물·기간·위치 후보 필터, 의미 유사 그룹화, 건수·증감률 계산을 완료한 뒤 전달한다.
-- AI에는 민원 원문 전체, 입주민 식별자, 사진 URL을 전달하지 않는다.
-- AI는 전달받은 후보군·해결 이력·근거 민원 ID 밖의 수치를 만들거나 확정 사실처럼 표현하지 않는다.
-- 원인 문구는 연결된 해결 이력이나 에러코드 같은 근거가 있을 때만 `HYPOTHESIS` 또는 `VERIFIED`로 반환한다. 근거가 없으면 `UNAVAILABLE`이다.
-- 모든 후보군이 비어 있으면 오류가 아니라 `EMPTY` 결과를 반환한다.
+Backend는 Service RDB에서 최근 완료된 7일과 그 직전 7일의 민원 데이터를 구성하고, 관련 해결 이력을 함께 전달한다. AI FastAPI는 전체 RDB를 직접 조회하지 않고 요청에 포함된 기간 데이터와 해결 이력만 해석한다. 단순 건수·유형별 집계는 Backend가 담당하고, AI는 기간 간 변화와 서로 다른 민원 표현·사진 관찰·과거 해결 이력 사이의 관리 맥락을 설명한다.
 
 #### 출력
 
 ```json
 {
-  "message": "AI_INSIGHT_GENERATION_SUCCESS",
-  "data": {
-    "generation_status": "COMPLETED",
-    "analyzed_at": "2026-09-03T12:00:05+09:00",
-    "overview": {
-      "headline": "온수 관련 민원이 지난 기간보다 증가했습니다.",
-      "summary": "A동 3층에서 20분 내 온수 관련 민원 4건이 접수되었습니다."
-    },
-    "attention_items": [
-      {
-        "candidate_id": "water-a3f",
-        "kind": "URGENT",
-        "priority": "HIGH",
-        "title": "A동 3층 온수 미공급",
-        "summary": "20분 내 동일 위치 민원 4건이 접수되었습니다.",
-        "recommended_action": "공용 순환 설비 점검을 확인해 주세요.",
-        "evidence": [{ "metric": "complaint_count", "value": 4 }],
-        "cause": { "status": "UNAVAILABLE", "text": null }
-      }
-    ],
-    "recurring_items": [
-      {
-        "candidate_id": "drain-a2line-repeat",
-        "title": "A타워 2라인 배수 문제",
-        "summary": "6주간 5회 발생했고 평균 재발 간격은 8일입니다.",
-        "trend": "INCREASING",
-        "recommended_action": "배관 점검 계획을 수립해 주세요.",
-        "evidence": [{ "metric": "occurrence_count", "value": 5 }],
-        "cause": { "status": "HYPOTHESIS", "text": "과거 해결 이력상 배관 막힘 가능성이 있습니다." }
-      }
-    ],
-    "meta": {
-      "model_id": "qwen3-8b",
-      "prompt_version": "insight-v2",
-      "timing_ms": { "total": 1820 }
+  "insights": [
+    {
+      "insight_type": "POSSIBLE_COMMON_ISSUE",
+      "title": "A동 2라인 배수 관련 민원을 함께 확인해 보세요",
+      "finding": "서로 다른 세대에서 배수 지연 및 물 고임 증상이 관찰되었습니다.",
+      "why_it_matters": "개별 세대 문제가 아니라 공용 배관 영향 가능성도 확인할 필요가 있습니다.",
+      "evidence": [41, 53],
+      "suggested_follow_up": "해당 라인의 공용 배관 및 최근 점검 이력을 확인해 보세요.",
+      "certainty": "REQUIRES_VERIFICATION"
     }
-  }
+  ]
 }
 ```
 
-`generation_status`는 `COMPLETED` 또는 `EMPTY`다. AI FastAPI는 결과를 반환만 한다. Service Backend는 배치 시작 시 당일 `ai_insight_snapshots` 레코드를 `GENERATING`으로 생성하고(해당 ID는 AI 요청에 전달하지 않음), 응답 형식·근거 ID를 검증한 뒤 같은 레코드를 `READY` 또는 `EMPTY`로 갱신한다.
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `insight_type` | `POSSIBLE_COMMON_ISSUE` | 확인이 필요한 공통 이슈 후보 |
+| `title` | string | 관리자 목록에 표시할 제목 |
+| `finding` | string | 두 기간의 민원과 해결 이력에서 관찰된 패턴 |
+| `why_it_matters` | string | 관리자가 확인해야 하는 이유 |
+| `evidence` | integer[] | 입력 `periods.*.complaints`에 포함된 원본 민원 ID만 사용 |
+| `suggested_follow_up` | string | 관리자 확인을 위한 다음 제안 |
+| `certainty` | `REQUIRES_VERIFICATION` | 원인·수리 필요 여부를 확정하지 않는 확인 필요 상태 |
 
-### (3) 상태 확인 — `GET /health`
-
-```json
-{
-  "status": "ok",
-  "service": "ai-api",
-  "dependencies": {
-    "model": "ready",
-    "vector_db": "ready"
-  }
-}
-```
+AI는 ‘공용 배관 영향 가능성’, ‘재점검 필요’처럼 검증 가능한 가설만 제시한다. `suggested_follow_up`은 제안일 뿐이며 민원 상태 변경·공지 발송·알림 전송을 자동으로 실행하지 않는다.
 
 ---
 
-## 3. 해당 API가 서비스 전체 구조에서 차지하는 역할과 연동 관계
+### (3) 상태 확인 — `GET /health`
 
-### 서비스 구조
+#### 입력
 
-```mermaid
-flowchart LR
-    U[입주민] --> FE[Frontend\n채팅 · 사진 · 확인 카드]
+요청 본문 없음
 
-    subgraph SERVICE[서비스 영역]
-      BE[Service Backend\n인증 · 대화 상태 · 민원 CRUD]
-      SCH[Scheduler\n매일 12:00 KST]
-      IW[Insight Worker\n기간 집계 · 후보 그룹화 · Snapshot 저장]
-      DB[(Service DB\n대화 · 민원 · Insight Snapshot)]
-      OS[(Image Storage\n검증된 이미지)]
-    end
+#### 출력
 
-    subgraph AI[AI 내부망]
-      API[AI FastAPI\nPOST /converse · /insights/generate]
-      IR[Intent Router]
-      CS[Complaint Service\n민원 초안 추출]
-      KS[Knowledge Service\nRAG · citations]
-      IS[Insight Generator\n근거 기반 문구 생성]
-      VDB[(Vector DB\n건물 문서)]
-    end
-
-    FE --> BE
-    BE <--> DB
-    BE --> OS
-    BE -- 서비스 토큰 + 최소 컨텍스트 --> API
-    API --> IR
-    IR -->|complaint| CS
-    IR -->|knowledge_query| KS
-    KS -->|building_id 필터| VDB
-    API -- ConverseResponse --> BE
-    SCH --> IW
-    DB -- 민원·해결 이력 조회 --> IW
-    IW -- 집계 신호 + 근거 ID --> API
-    API --> IS
-    IS -- InsightGenerationResponse --> IW
-    IW -- Snapshot 저장 --> DB
-    BE --> FE
+```json
+{
+  "message": "ok",
+  "data": {
+    "model": "gemini-2.5-flash-lite",
+    "vector_store": "ready",
+    "llm": "ready",
+    "prompt_version": "v1.2"
+  }
+}
 ```
 
-### AI 인사이트 Snapshot 흐름
+`/health`는 대화 요청 전에 매번 호출하는 API가 아니다. 배포 환경의 로드밸런서와 모니터링이 AI 서버가 요청을 받을 준비가 되었는지 확인하기 위해 호출한다. 모델 또는 Vector DB 의존성이 준비되지 않으면 `503`을 반환한다.
+
+---
+
+## 3. 서비스 전체 구조에서의 역할과 연동 관계
 
 ```mermaid
-flowchart LR
-    S[Scheduler\n매일 12:00 KST] --> G0[Backend: 당일 Snapshot 생성\nGENERATING]
-    G0 --> W[Insight Worker\n기간 조회 · 후보 필터 · 유사 그룹화 · 집계]
-    RDB[(민원 RDB·해결 이력)] --> W
-    W --> G[AI: POST /insights/generate]
-    G -- 성공 --> V[Backend 응답 검증\n근거 민원 ID 확인]
-    V --> SNAP[(당일 Insight Snapshot 갱신\nREADY / EMPTY)]
-    G -- 오류 --> F[호출 실패]
-    F --> FAIL[(당일 Snapshot 갱신\nFAILED)]
-    SNAP --> UI[관리자 홈 · AI 인사이트 상세\n최신 성공 Snapshot 표시]
-    FAIL --> UI
+flowchart TB
+  FE[Frontend\n입주민 대화 · 관리자 AI 인사이트]
+  BE[Service Backend\n인증 · 대화 이력 · 민원/해결 이력 · Snapshot 저장]
+  RDB[(Service RDB\n민원 · 사진 메타데이터 · 상태 · 해결 이력)]
+  VDB[(Knowledge VDB\n건물 규정 · 공지 · 시설 안내)]
+  AI[AI FastAPI\nPOST /api/v3/ai/converse]
+  RAG[질의 처리\n건물 사실 조회 · 문서 RAG]
+  CA[민원 처리\n대화 상태 · 사진 분석 · 민원 초안]
+  SCHED[Scheduler\n매일 12:00 KST]
+  PERIOD[Backend\n최근 7일·직전 7일 데이터 구성\n해결 이력 조회]
+  INSIGHT[AI FastAPI\nPOST /api/v3/ai/insights/generate]
+  SNAP[(Insight Snapshot\nGENERATING · READY · EMPTY · FAILED)]
+
+  FE --> BE
+  BE -->|대화 한 턴| AI
+  AI --> RAG
+  AI --> CA
+  RAG -->|문서 검색| VDB
+  AI -->|route · next_state · draft_patch · citations| BE
+  BE -->|사용자 접수 확인 후 저장| RDB
+
+  SCHED --> PERIOD
+  RDB --> PERIOD
+  PERIOD -->|분석할 변화가 있을 때만| INSIGHT
+  PERIOD -->|호출 전 생성| SNAP
+  INSIGHT -->|인사이트 후보| PERIOD
+  PERIOD -->|검증 후 READY/EMPTY/FAILED 저장| SNAP
+  SNAP -->|최신 성공 Snapshot 조회| BE
+  BE --> FE
 ```
 
-### 책임 경계
+### 정기 인사이트와 Snapshot 흐름
 
-| 영역 | 담당 기능 | 담당하지 않는 기능 |
+인사이트 생성은 새 민원이 들어올 때마다 실행하지 않는다. 스케줄러가 매일 `12:00 KST`에 실행되면 Backend가 분석 기준 시각(`data_as_of`)을 정하고, 최근 완료된 7일과 그 직전 완료된 7일의 민원 데이터를 구성한다. 필요하면 관련 해결 이력도 함께 조회한다.
+
+| 순서 | 담당 | 처리 |
 | --- | --- | --- |
-| Frontend | 메시지 입력, 답변·근거 표시, 민원 확인 카드 표시 | 인증 판정, 민원 저장, 모델 추론 |
-| Service Backend | 사용자 인증·건물 권한, 대화/초안 저장, 이미지 검증·업로드, 실제 민원 생성 | 의도 분류, RAG 답변 생성 |
-| Insight Worker | 매일 12:00 KST 배치 실행, 기간 집계, 후보 필터·유사 그룹화, Snapshot 생성·저장 | 관리자 화면에 직접 응답, LLM 문구 생성 |
-| AI FastAPI | 의도 분류, 민원 정보 추출, RAG 검색·답변, 근거 반환, 인사이트 문구 생성 | 사용자 권한 부여, 민원·Snapshot DB 직접 쓰기 |
+| 1 | Scheduler | 매일 12:00 KST에 인사이트 배치 시작 |
+| 2 | Backend | 최근 7일·직전 7일 민원과 해결 이력을 구성하고 분석할 변화가 있는지 확인 |
+| 3 | Backend | 유의미한 변화가 있는 경우에만 `GENERATING` Snapshot 생성 |
+| 4 | AI FastAPI | 전달받은 두 기간의 민원과 해결 이력만 바탕으로 공통 이슈 후보 생성 |
+| 5 | Backend | 응답의 근거 ID·형식·확인 필요 문구 검증 |
+| 6 | Backend | 같은 Snapshot에 `READY` 또는 `EMPTY` 저장. 호출 실패 시 `FAILED` |
+| 7 | 관리자 화면 | 최신 성공 Snapshot의 인사이트와 `data_as_of`, `analyzed_at` 표시 |
 
-이 구조에서 Frontend는 AI와 직접 통신하지 않는다. Backend가 먼저 사용자의 건물 접근 권한과 업로드 이미지를 검증한 뒤, AI에는 대화 처리에 필요한 최소 정보만 전달한다. AI의 결과도 Backend가 저장한 대화 상태와 대조한 뒤 화면에 전달하므로, 모델의 출력 형식이 바뀌어도 서비스의 인증·민원 저장 규칙이 흔들리지 않는다.
-
-### 민원 확정 흐름
-
-```mermaid
-flowchart TD
-    A[사용자 텍스트·사진] --> B[Backend: 인증·건물 권한 확인\n메시지·이미지 저장]
-    B --> C[AI: POST /converse]
-    C --> D{intent}
-    D -->|complaint| E[초안 생성 또는 보완]
-    E --> F{필수 3개 필드 완료?}
-    F -->|아니오| G[collecting\n추가 질문]
-    F -->|예| H[ready_to_create\nFE 확인 카드]
-    H --> I[사용자 승인]
-    I --> J[Backend: POST /complaints\n검증 후 DB 저장]
-    D -->|knowledge_query| K[건물 문서 RAG]
-    K --> L[answered 또는 no_evidence\n답변·citations 반환]
-```
-
-**서비스 연동 원칙**
-
-1. Backend는 AI를 호출하기 전에 인증과 `building_id` 접근 권한을 검증한다.
-2. AI에는 서비스 토큰과 필요한 최소 컨텍스트만 전달한다. 사용자 JWT·불필요한 개인정보는 전달하지 않는다.
-3. AI는 민원 초안을 반환할 뿐 DB에 쓰지 않는다. AI 모델·프롬프트 변경이 민원 DB 스키마에 직접 영향을 주지 않는다.
-4. 이미지에는 Backend가 검증한 저장소의 짧은 만료 URL만 사용한다.
-5. 인사이트는 민원 이벤트마다 생성하지 않는다. Scheduler가 매일 12:00 KST에 배치를 실행하고, Backend가 기간 집계·AI 응답 검증 후 당일 Snapshot을 `READY` 또는 `EMPTY`로 저장한다. 배치 실패 시 당일 실행만 `FAILED`로 기록하고, 화면에는 이전 성공 Snapshot과 분석 기준 시각을 유지한다.
+분석할 변화가 없으면 AI API를 호출하지 않는다. Backend는 `EMPTY` Snapshot을 생성하거나 이전 최신 성공 Snapshot을 유지한다. Snapshot ID는 AI 요청 본문으로 전달하지 않는다.
 
 ---
 
 ## 4. API 호출 예시와 예시 응답
 
-### 예시 1. 첫 민원 발화
+### (1) 민원 접수 확인 전 대화
 
-```bash
-curl -X POST "https://ai.internal/api/v1/ai/converse" \
-  -H "Authorization: Bearer $SERVICE_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "trace_id": "01JQ7X8K2M-001",
-    "conversation_id": "conv-001",
-    "building_id": 1,
-    "current_intent": null,
-    "resident_context": { "unit_id": 302 },
-    "message": { "text": "물이 안 들어와요", "image_urls": [] },
-    "conversation_history": [],
-    "complaint_draft": null
-  }'
+```http
+POST /api/v3/ai/converse
+Content-Type: application/json
 ```
 
 ```json
 {
-  "message": "AI_RESPONSE_SUCCESS",
+  "trace_id": "tr-20260903-001",
+  "conversation_id": "conv-302-01",
+  "building_id": 1,
+  "current_route": "complaint",
+  "conversation_state": "collecting",
+  "resident_context": { "unit_id": 57 },
+  "message": {
+    "message_id": "msg-002",
+    "text": "A동 3층 욕실이고 아침부터 온수가 안 나와요.",
+    "image_urls": [],
+    "user_action": null
+  },
+  "conversation_history": [],
+  "complaint_draft": { "issue_type": "water_supply" }
+}
+```
+
+```json
+{
+  "message": "ai_response_success",
   "data": {
-    "trace_id": "01JQ7X8K2M-001",
-    "intent": "complaint",
-    "state": "collecting",
-    "reply": "물이 나오지 않는 위치를 알려주세요.",
-    "next_action": "ASK_USER",
+    "route": "complaint",
+    "requested_action": "register",
+    "next_state": "ready_to_confirm",
+    "reply": "A동 3층 욕실의 온수 미공급 민원으로 접수할까요?",
     "result": {
-      "complaint_draft": {
-        "issue_type": "FACILITY",
-        "location": null,
-        "description": "세대 내 물이 나오지 않음"
+      "draft_patch": {
+        "location": "A동 3층 욕실",
+        "symptom": "아침부터 온수가 나오지 않음"
       },
-      "missing_fields": ["location"]
+      "missing_fields": [],
+      "citations": [],
+      "has_sufficient_evidence": null,
+      "image_analysis": null
     },
-    "meta": { "model_id": "qwen3-8b", "timing_ms": { "total": 1490 } }
+    "trace_id": "tr-20260903-001",
+    "meta": {}
   }
 }
 ```
 
-### 예시 2. 근거 없는 건물 정보 질의
+### (2) 건물 정보 질의
 
-```bash
-curl -X POST "https://ai.internal/api/v1/ai/converse" \
-  -H "Authorization: Bearer $SERVICE_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "trace_id": "01JQ7X8K2M-002",
-    "conversation_id": "conv-002",
-    "building_id": 1,
-    "current_intent": null,
-    "resident_context": null,
-    "message": { "text": "단지 내 전기차 충전 요금은 얼마인가요?", "image_urls": [] },
-    "conversation_history": [],
-    "complaint_draft": null
-  }'
+```json
+{
+  "trace_id": "tr-20260903-002",
+  "conversation_id": "conv-302-02",
+  "building_id": 1,
+  "current_route": null,
+  "conversation_state": null,
+  "resident_context": { "unit_id": 57 },
+  "message": {
+    "message_id": "msg-003",
+    "text": "분리수거는 언제 해요?",
+    "image_urls": [],
+    "user_action": null
+  },
+  "conversation_history": [],
+  "complaint_draft": null
+}
 ```
 
 ```json
 {
-  "message": "AI_RESPONSE_SUCCESS",
+  "message": "ai_response_success",
   "data": {
-    "trace_id": "01JQ7X8K2M-002",
-    "intent": "knowledge_query",
-    "state": "no_evidence",
-    "reply": "현재 등록된 건물 문서에서 해당 내용을 확인하지 못했습니다. 관리사무소에 문의해 주세요.",
-    "next_action": "ANSWER_QUESTION",
-    "result": { "citations": [] },
-    "meta": { "model_id": "qwen3-8b", "timing_ms": { "total": 980 } }
+    "route": "knowledge",
+    "requested_action": null,
+    "next_state": null,
+    "reply": "분리수거는 화요일과 금요일 저녁 6시부터 9시까지입니다.",
+    "result": {
+      "draft_patch": null,
+      "missing_fields": [],
+      "citations": [
+        {
+          "document_id": "building-guide-12",
+          "title": "생활 안내 - 분리수거",
+          "snippet": "화요일·금요일 18:00~21:00"
+        }
+      ],
+      "has_sufficient_evidence": true,
+      "image_analysis": null
+    },
+    "trace_id": "tr-20260903-002",
+    "meta": {}
   }
 }
 ```
 
-### 예시 3. 매일 정오 인사이트 배치
+### (3) 정기 인사이트 생성
 
-```bash
-curl -X POST "https://ai.internal/api/v1/ai/insights/generate" \
-  -H "Authorization: Bearer $SERVICE_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "building_id": 1,
-    "analysis_period": {
-      "from": "2026-08-06",
-      "to": "2026-09-03"
-    },
-    "scheduled_at": "2026-09-03T12:00:00+09:00",
-    "data_version": "complaints-v42",
-    "metrics": { "total_count": 18 },
-    "candidates": {
-      "attention": [{
-        "candidate_id": "water-a3f",
-        "kind": "URGENT",
-        "location": "A동 3층",
-        "issue_type": "water_supply",
-        "complaint_count": 4,
-        "source_complaint_ids": [101, 104, 109, 114]
-      }],
-      "recurring": [{
-        "candidate_id": "drain-a2line-repeat",
-        "location": "A타워 2라인",
-        "issue_type": "drain",
-        "occurrence_count": 5,
-        "period_weeks": 6,
-        "average_recurrence_days": 8,
-        "trend": "INCREASING",
-        "source_complaint_ids": [41, 53, 66, 79, 91]
-      }]
+스케줄러가 매일 00:00 KST에 배치를 실행한다. Backend가 근거 묶음의 신규·유의미한 변경을 확인한 경우에만 다음 요청을 전송한다.
+
+```http
+POST /api/v3/ai/insights/generate
+Content-Type: application/json
+```
+
+```json
+{
+  "building_id": 1,
+  "data_as_of": "2026-09-03T23:59:59+09:00",
+  "evidence_bundles": [
+    {
+      "bundle_id": "drain-line-a2",
+      "retrieval_reason": "same_building + nearby_location + semantic_similarity",
+      "source_complaints": [
+        {
+          "complaint_id": 41,
+          "location": "A동 2라인 302호 욕실",
+          "issue_type": "drain",
+          "summary": "세면대 물이 천천히 내려감",
+          "image_observation": "배수구 주변 물 고임",
+          "created_at": "2026-08-23T10:00:00+09:00"
+        },
+        {
+          "complaint_id": 53,
+          "location": "A동 2라인 402호 욕실",
+          "issue_type": "drain",
+          "summary": "욕실 배수구 물이 고임",
+          "image_observation": null,
+          "created_at": "2026-08-29T14:40:00+09:00"
+        }
+      ],
+      "related_resolution_cases": []
     }
-  }'
+  ]
+}
 ```
 
 ```json
 {
-  "message": "AI_INSIGHT_GENERATION_SUCCESS",
-  "data": {
-    "generation_status": "COMPLETED",
-    "analyzed_at": "2026-09-03T12:00:05+09:00",
-    "overview": {
-      "headline": "온수 관련 민원이 지난 기간보다 증가했습니다."
-    },
-    "attention_items": [
-      {
-        "candidate_id": "water-a3f",
-        "kind": "URGENT",
-        "priority": "HIGH",
-        "title": "A동 3층 온수 미공급",
-        "summary": "20분 내 동일 위치 민원 4건이 접수되었습니다.",
-        "recommended_action": "공용 순환 설비 점검을 확인해 주세요.",
-        "evidence": [{ "metric": "complaint_count", "value": 4 }]
-      }
-    ],
-    "recurring_items": []
-  }
+  "insights": [
+    {
+      "insight_type": "POSSIBLE_COMMON_ISSUE",
+      "title": "A동 2라인 배수 관련 민원을 함께 확인해 보세요",
+      "finding": "서로 다른 세대에서 배수 지연 및 물 고임 증상이 관찰되었습니다.",
+      "why_it_matters": "개별 세대 문제가 아니라 공용 배관 영향 가능성도 확인할 필요가 있습니다.",
+      "evidence": [41, 53],
+      "suggested_follow_up": "해당 라인의 공용 배관 및 최근 점검 이력을 확인해 보세요.",
+      "certainty": "REQUIRES_VERIFICATION"
+    }
+  ]
 }
 ```
 
-### 계약 검증 시나리오 (구현 전)
+### 계약 검증 항목
 
-| 시나리오 | 기대 결과 | 실제 테스트 시 확인할 값 |
-| --- | --- | --- |
-| 민원 첫 발화 | `complaint / collecting` | `missing_fields`, 추가 질문 |
-| 민원 정보 보완 | `complaint / ready_to_create` | 완성된 `complaint_draft`, 확인 카드 표시 |
-| 근거 있는 건물 질의 | `knowledge_query / answered` | `citations`가 1개 이상 |
-| 근거 없는 건물 질의 | `knowledge_query / no_evidence` | 빈 `citations`, 추정 답변 없음 |
-| 정오 배치 인사이트 | `COMPLETED` | `attention_items`·`recurring_items`의 근거가 입력 후보 ID와 일치 |
-| 특이 민원 없음 | `EMPTY` | 모든 인사이트 배열이 비어 있으며 오류가 아님 |
-| 정오 배치 실패 | `FAILED` | 당일 실패를 기록하고, 이전 성공 Snapshot과 기준 시각을 유지 |
-| 빈 메시지 | `400 / INVALID_MESSAGE` | 표준 오류 형식과 `trace_id` |
+| 구분 | 확인 항목 |
+| --- | --- |
+| 대화 | `message`의 텍스트·이미지·버튼 입력 중 하나가 없으면 `400` |
+| 대화 | `current_route=null`일 때 `conversation_state`가 있으면 `400` |
+| 대화 | 응답의 `trace_id`가 요청과 다르면 실패 |
+| 인사이트 | `evidence_bundles`가 비어 있으면 Backend는 AI API를 호출하지 않음 |
+| 인사이트 | 반환된 `evidence`가 요청의 `source_complaints[].complaint_id` 밖의 ID를 포함하면 검증 실패 |
+| 인사이트 | `certainty`가 `REQUIRES_VERIFICATION`이 아니면 검증 실패 |
+| 상태 확인 | 모델 또는 Vector DB가 준비되지 않으면 `/health`는 `503` |
 
 > 위 호출·응답은 **설계 계약 예시**다. 
