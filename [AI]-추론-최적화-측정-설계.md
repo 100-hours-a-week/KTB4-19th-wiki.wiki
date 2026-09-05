@@ -48,7 +48,7 @@
 
 4090에 VLM 하나만 올려 텍스트 질의까지 처리하는 구성을 기본으로 잡았다.  
 텍스트 RAG 품질이 기준을 반복해서 넘지 못하면 A6000 48GB로 올려 VLM과 텍스트 LLM을 분리해 서빙한다.  
-구체적 판단 기준은 3-5 모델·GPU 전환 규칙 참조.
+구체적 판단 기준은 [[3. 실측 기준]의 3-5](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/%5BAI%5D-%EC%B6%94%EB%A1%A0-%EC%B5%9C%EC%A0%81%ED%99%94-%EC%8B%A4%EC%B8%A1-%EA%B8%B0%EC%A4%80#3-5-%EB%AA%A8%EB%8D%B8gpu-%EC%A0%84%ED%99%98-%EA%B7%9C%EC%B9%99) 참조.
 
 #### D. 측정 환경
 
