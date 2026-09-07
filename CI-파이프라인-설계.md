@@ -217,6 +217,25 @@ Frontend, Backend, AI 간 변경사항을 직접 공유하고
 
 ---
 
+
+### Repository 내부 검증 범위
+
+앞에서는 초기 V1에서
+**각 Repository 내부의 반복 검증을 우선 자동화하기로 결정하였다.**
+
+이에 따라 Repository 내부에서는 다음과 같은 기본 검증을 수행한다.
+
+`Test → Build / 실행 가능 여부 확인`
+
+- **Test**: 작성한 Test Code가 정상적으로 통과하는지 확인
+- **Build / 실행 가능 여부 확인**: Application이 정상적으로 Build되거나 실행 가능한지 확인
+
+> **기본 검증 범위**
+>
+> 초기 V1에서는 각 Repository 내부에서
+> **정적 검사 → Test → Build / 실행 가능 여부 확인**을 기본 검증 범위로 사용한다.
+
+---
 ### 전체 구조
 
 초기 V1의 CI는 각 Repository의 변경사항을
@@ -245,25 +264,6 @@ flowchart LR
 
     CR --> DEPLOY[배포 단계]
 ```
----
-
-### Repository 내부 검증 범위
-
-앞에서는 초기 V1에서
-**각 Repository 내부의 반복 검증을 우선 자동화하기로 결정하였다.**
-
-이에 따라 Repository 내부에서는 다음과 같은 기본 검증을 수행한다.
-
-`정적 검사 → Test → Build / 실행 가능 여부 확인`
-
-- **정적 검사**: 코드 규칙, 타입, 잠재적인 오류 등을 확인
-- **Test**: 작성한 Test Code가 정상적으로 통과하는지 확인
-- **Build / 실행 가능 여부 확인**: Application이 정상적으로 Build되거나 실행 가능한지 확인
-
-> **기본 검증 범위**
->
-> 초기 V1에서는 각 Repository 내부에서
-> **정적 검사 → Test → Build / 실행 가능 여부 확인**을 기본 검증 범위로 사용한다.
 
 ---
 ## 3. Repository별 CI 검증 범위
@@ -287,7 +287,6 @@ Build 과정에서 생성된 정적 파일을 S3에서 제공한다.
 
 | 검증 항목 | 확인 목적 |
 |---|---|
-| **정적 검사** | 코드 규칙, 타입 등 코드 단계에서 확인 가능한 문제를 검증 |
 | **Test** | Frontend 내부의 Unit Test와 필요한 Integration Test가 정상적으로 통과하는지 확인 |
 | **Application Build** | 실제 S3에 배포할 정적 파일이 정상적으로 생성되는지 확인 |
 
@@ -307,7 +306,7 @@ Frontend 내부의 기능 검증과 실제 정적 결과물 생성 여부를 반
 
 > **Frontend CI 검증 범위**
 >
-> `정적 검사 → Test → Application Build`
+> `Test → Application Build`
 
 ---
 
@@ -318,7 +317,6 @@ Backend는 Spring 기반 Application이며,
 
 | 검증 항목 | 확인 목적 |
 |---|---|
-| **정적 검사** | 코드 규칙과 잠재적인 오류 등을 코드 실행 전에 확인 |
 | **Test** | 작성한 Test Code가 변경 이후에도 정상적으로 통과하는지 확인 |
 | **Application Build** | Spring Application이 정상적으로 Build되는지 확인 |
 | **Docker Image Build** | 실제 배포에 사용할 Docker Image가 정상적으로 생성되는지 확인 |
@@ -337,7 +335,7 @@ Dockerfile이나 Image 구성에 문제가 있으면 실제 배포 단계에서 
 
 > **Backend CI 검증 범위**
 >
-> `정적 검사 → Test → Application Build → Docker Image Build`
+> `Test → Application Build → Docker Image Build`
 
 ### AI Repo CI
 
@@ -346,7 +344,6 @@ Dockerfile이나 Image 구성에 문제가 있으면 실제 배포 단계에서 
 
 | 검증 항목 | 확인 목적 |
 |---|---|
-| **정적 검사** | Python 코드 규칙과 잠재적인 오류 등을 코드 실행 전에 확인 |
 | **Test** | 작성한 Test Code가 변경 이후에도 정상적으로 통과하는지 확인 |
 | **Docker Image Build** | 실제 EC2에서 실행할 Embedding Model Image가 정상적으로 생성되는지 확인 |
 
@@ -367,7 +364,7 @@ Dockerfile이나 Library 구성에 문제가 있으면
 
 > **AI Repo CI 검증 범위**
 >
-> `정적 검사 → Test → Docker Image Build`
+> `Test → Docker Image Build`
 ---
 
 ### Cloud Repo CI
@@ -430,9 +427,9 @@ Application Build나 전체 통합 Test에 비해 비교적 가볍게 수행할 
 
 ### Repository별 CI 검증 범위 정리
 
-- Frontend: `정적 검사 → Test → Application Build`
-- Backend: `정적 검사 → Test → Application Build → Docker Image Build`
-- AI: `정적 검사 → Test → Docker Image Build`
+- Frontend: `Test → Application Build`
+- Backend: `Test → Application Build → Docker Image Build`
+- AI: `Test → Docker Image Build`
 - Cloud: `Docker Compose 설정 검증 → Nginx 설정 검증`
 
 각 Repository에서는 내부 검증까지만 자동화하며,
@@ -450,3 +447,248 @@ Application Build나 전체 통합 Test에 비해 비교적 가볍게 수행할 
 > 이제부터는 이러한 검증을 실제 개발 과정에 적용하기 위해
 > **Branch 전략과 Main Branch 통합 방식을 결정한다.**
 
+---
+
+## 4. 개발 및 Main 통합 흐름
+
+앞에서는 각 Repository에서  
+**CI가 무엇을 검증할 것인지** 결정하였다.
+
+이제 이러한 검증을 실제 개발 흐름에 적용하기 위해  
+현재 V1에 적합한 Branch 전략과 Main Branch 통합 기준을 정한다.
+
+---
+
+### V1 Branch 전략
+
+현재 팀은 풀스택 3명, AI 2명, 클라우드 1명의 소규모 팀이며,  
+V1에서는 사용자 피드백에 따라 기능을 빠르게 수정하고 다시 검증하는 것이 중요하다.
+
+따라서 `develop`, `release`와 같은 중간 Branch를 추가하기보다  
+**작업 Branch에서 개발한 변경사항을 Pull Request를 통해 Main Branch에 통합하는 단순한 구조**를 사용한다.
+
+| Branch | 역할 |
+|---|---|
+| **`main`** | 각 Repository에서 검증된 변경사항이 최종적으로 통합되는 기준 Branch |
+| **`feature/*`** | 새로운 기능을 개발할 때 사용하는 작업 Branch |
+| **`fix/*`** | 기존 기능의 오류나 문제를 수정할 때 사용하는 작업 Branch |
+
+#### Branch 이름 규칙
+
+Branch 이름만 보더라도 어떤 작업인지 쉽게 파악할 수 있도록  
+**작업 종류와 기능을 함께 나타내는 방식**으로 작성한다.
+
+```text
+feature/{기능명}
+fix/{수정내용}
+```
+
+Branch 이름은 지나치게 세분화하기보다  
+**현재 작업 내용을 팀원이 바로 이해할 수 있을 정도로 간단하게 작성한다.**
+
+#### Feature Branch 운영 방식
+
+V1에서는 Feature Branch를 장기간 유지하지 않는다.
+
+하나의 Branch에 여러 기능을 한꺼번에 개발하기보다  
+**작은 작업 단위로 Branch를 생성하고, 작업이 완료되면 빠르게 Pull Request를 생성하여 Main에 통합한다.**
+
+Feature Branch가 오래 유지될수록  
+다른 개발자의 변경사항과 차이가 커지고,  
+Main 통합 시 Conflict나 추가 검증이 증가할 수 있기 때문이다.
+
+> **V1 Branch 전략**
+>
+> `feature/* 또는 fix/* → Pull Request → main`
+>
+> 별도의 `develop` 또는 `release` Branch는 두지 않는다.
+>
+> Feature Branch는 가능한 짧게 유지하고,  
+> **작은 변경 단위로 빠르게 Main에 통합한다.**
+
+---
+
+### Main Branch 통합 규칙
+
+앞에서  
+`feature/* 또는 fix/* → Pull Request → main`  
+구조의 Branch 전략을 사용하기로 결정하였다.
+
+중간 Branch를 두지 않는 대신,  
+Main Branch에 변경사항이 들어오는 과정에는 최소한의 통제 기준이 필요하다.
+
+따라서 Main Branch에는 직접 Push하지 않고,  
+모든 변경사항은 Pull Request를 통해 통합하며  
+**CI 검증 통과를 기본적인 Merge 조건으로 사용한다.**
+
+또한 PR의 CI가 통과한 이후 다른 변경사항이 Main에 먼저 Merge될 수 있으므로,  
+**최신 Main 상태를 반영한 기준에서 CI를 통과한 경우에만 Merge한다.**
+
+리뷰 승인은 모든 변경에 필수로 강제하지 않고,  
+영향도가 큰 변경이나 추가 확인이 필요한 경우에 선택적으로 진행한다.
+
+<details>
+<summary><strong>Code Review 기준</strong></summary>
+
+리뷰는 모든 Pull Request에 필수로 강제하지 않는다.
+
+- **영향 범위가 작고 CI로 충분히 검증 가능한 변경**  
+  → 리뷰 없이 Merge 가능
+
+- **서비스 구조나 다른 기능에 영향이 큰 변경**  
+  → 관련 팀원의 리뷰 후 Merge
+
+예를 들어 다음과 같은 변경은 리뷰를 우선한다.
+
+- API 구조 변경
+- Database Schema 변경
+- 인증 / 권한 관련 변경
+- 여러 Repository에 영향을 주는 변경
+- Docker Compose, Nginx 등 운영 설정 변경
+- 큰 범위의 Refactoring
+
+</details>
+
+> **Main Branch 통합 규칙**
+>
+> - Main Branch 직접 Push 금지
+> - 모든 변경은 Pull Request를 통해 Merge
+> - CI 검증 통과 후 Merge
+> - 리뷰 승인은 필수로 강제하지 않음
+> - 영향도가 큰 변경은 관련 팀원의 리뷰 후 Merge
+
+---
+
+> **다음 설계 단계**
+>
+> **이 개발 흐름에서 CI는 언제 실행할까?**
+>
+> 지금까지는 작업 Branch 구조와  
+> Main Branch에 변경사항을 통합하는 기준을 결정하였다.
+>
+> 이제부터는 이 흐름 안에서  
+> **CI를 어느 시점에 실행할 것인지 결정한다.**
+
+---
+
+## 5. CI 실행 및 실패 처리
+
+앞에서는 작업 Branch 구조와  
+Main Branch에 변경사항을 통합하는 기준을 결정하였다.
+
+이제부터는 이 개발 흐름 안에서  
+**CI를 어느 시점에 실행하고, 실패했을 때 어떻게 처리할 것인지 결정한다.**
+
+---
+
+### CI 실행 시점 결정
+
+현재 Branch 전략은 다음과 같다.
+
+`feature/* 또는 fix/* → Pull Request → main`
+
+이 흐름 안에서 CI를 실행할 수 있는 시점은 크게 세 가지이다.
+
+#### 1. 작업 Branch에 Push할 때
+
+개발자가 `feature/*` 또는 `fix/*` Branch에 코드를 Push할 때마다  
+CI를 실행하는 방식이다.
+
+개발 도중에도 빠르게 문제를 확인할 수 있지만,  
+작은 수정이나 중간 작업마다 동일한 CI가 반복 실행될 수 있다.
+
+현재 V1에서는 기능 수정이 자주 발생할 수 있으므로,  
+모든 Push마다 전체 검증을 실행하면 불필요한 실행이 많아질 수 있다.
+
+#### 2. Pull Request가 생성되거나 변경될 때
+
+작업이 어느 정도 완료되어  
+`main`에 통합하기 위한 Pull Request를 생성하거나 수정했을 때 CI를 실행하는 방식이다.
+
+현재 모든 변경사항은 Pull Request를 통해 Main에 통합되므로,  
+**Merge 전에 Repository별 검증을 수행하기에 가장 적절한 시점**이다.
+
+#### 3. Main Branch에 Merge된 이후
+
+Pull Request가 Merge된 이후  
+최종 Main 상태에서 다시 CI를 실행하는 방식이다.
+
+최종 Main 상태를 다시 확인할 수 있다는 장점이 있지만,  
+PR 단계에서 최신 Main 기준으로 이미 검증했다면 동일한 검증을 다시 수행하게 된다.
+
+#### V1에서의 판단
+
+현재 V1에서는 **Pull Request를 CI의 기본 실행 시점으로 사용한다.**
+
+작업 Branch의 모든 Push마다 전체 검증을 반복하기보다,  
+Main에 통합하려는 시점에서 Repository별로 정의한 검증을 자동 실행한다.
+
+또한 앞에서 정한 Main Branch 통합 규칙에 따라  
+**최신 Main 상태를 반영한 기준에서 CI를 통과한 변경사항만 Merge한다.**
+
+따라서 Main Merge 이후에는 동일한 검증을 다시 실행하지 않는다.
+
+> **결정**
+>
+> 현재 V1에서는 **Pull Request를 CI의 기본 실행 시점으로 사용한다.**
+>
+> 모든 작업 Branch Push마다 동일한 CI를 반복 실행하지 않고,  
+> **Main Branch에 변경사항을 통합하기 전에 필요한 검증을 수행한다.**
+
+---
+
+### CI 실패 처리 정책
+
+Pull Request 단계에서 CI를 실행하기로 결정했으므로,  
+이제 검증에 실패했을 때 어떻게 처리할 것인지 기준을 정한다.
+
+#### 실패 판단 기준
+
+각 Repository에서 정의한 CI 검증 항목 중  
+하나라도 실패하면 해당 CI는 실패로 판단한다.
+
+예시는 다음과 같다.
+
+- Test 실패
+- Application Build 실패
+- Docker Image Build 실패
+- Docker Compose / Nginx 설정 검증 실패
+
+#### 실패 시 처리
+
+CI가 실패한 경우에는  
+**Main Branch로 Merge하지 않는다.**
+
+개발자가 실패 원인을 확인하고 수정한 뒤  
+해당 PR에 다시 Push하면 CI를 다시 실행한다.
+
+> **CI 실패 처리 기준**
+>
+> `CI 실패`
+> → `Main Merge 중단`
+> → `원인 확인 및 수정`
+> → `PR 변경`
+> → `CI 재실행`
+> → `검증 통과 후 Merge`
+
+#### 실패 알림
+
+현재 V1에서는 Pull Request를 중심으로 CI를 사용하고 있으며,  
+팀 규모 역시 크지 않다.
+
+따라서 별도의 Slack, SNS 등의 알림 시스템을 추가하기보다  
+**GitHub Pull Request와 GitHub Actions에서 제공하는 실패 상태와 알림을 기본으로 사용한다.**
+
+추후 CI 실패를 놓치거나 대응이 늦어지는 문제가 반복될 경우  
+별도의 알림 채널을 추가하는 방향으로 확장한다.
+
+---
+
+> **다음 설계 단계**
+>
+> **검증을 통과한 코드는 실제 배포 산출물로 어떻게 관리할까?**
+>
+> 지금까지는 CI의 실행 시점과 실패 처리 기준을 결정하였다.
+>
+> 이제부터는 Main에 통합된 코드를 기준으로  
+> **Docker Image와 Frontend Build 결과물을 어떻게 생성하고 관리할지 결정한다.**
