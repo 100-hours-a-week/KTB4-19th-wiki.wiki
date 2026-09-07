@@ -799,8 +799,8 @@ Frontend Test와 Application Build가 정상적으로 수행되는지만 검증�
 > → Test / Application Build 검증  
 > → `Main Merge`  
 > → 최종 Main 기준 Application Build  
-> → 정적 Build 결과물 생성  
-> S3 반영은 이후 배포 단계에서 결정한다.
+> → Main Commit SHA 기준 GitHub Actions Artifact 저장   
+> → Production S3 반영은 이후 CD 단계에서 결정한다.
 
 ---
 
@@ -948,7 +948,8 @@ flowchart TB
     AICI --> AIM["Main Merge"]
     CLCI --> CLM["Main Merge"]
 
-    FEM --> FEBUILD["최종 Main 기준<br/>Frontend Build 결과물 생성"]
+    FEM --> FEBUILD["최종 Main Commit 기준<br/>Frontend Build"]
+    FEBUILD --> FEARTIFACT["Main Commit SHA 기준<br/>GitHub Actions Artifact 저장"]
 
     BEM --> BEIMG["최종 Main Commit 기준<br/>Docker Image Build"]
     BEIMG --> BETAG["Commit SHA Tag"]
@@ -967,7 +968,7 @@ flowchart TB
 
 | Repository | PR 단계 검증 | Main Merge 이후 |
 |---|---|---|
-| **Frontend** | Test → Application Build | 최종 Main 기준 정적 Build 결과물 생성 |
+| **Frontend** | Test → Application Build | 최종 Main Commit 기준 Build → SHA 기준 GitHub Actions Artifact 저장 |
 | **Backend** | Test → Application Build → Docker Image Build | 최종 Main Commit 기준 Image Build → SHA Tag → ECR 저장 |
 | **AI** | Test → Docker Image Build | 최종 Main Commit 기준 Image Build → SHA Tag → ECR 저장 |
 | **Cloud** | Docker Compose 설정 검증 → Nginx 설정 검증 | 운영 설정 기준으로 관리 |
@@ -976,8 +977,9 @@ flowchart TB
 >
 > - Repository 내부 검증을 우선한다.
 > - 검증을 통과한 변경사항만 Main에 통합한다.
+> - Frontend Build 결과물은 Main Commit SHA 기준 GitHub Actions Artifact로 관리한다.
 > - Backend / AI 배포 Image는 Main Commit SHA 기준으로 관리한다.
-> - Frontend의 S3 반영과 Backend / AI의 EC2 반영은 **배포 단계로 분리한다.**
+> - Frontend의 Production S3 반영과 Backend / AI의 EC2 반영은 **배포 단계로 분리한다.**
 > - Cross-Repository Integration Test와 E2E 등 복잡한 자동화는 초기 V1 범위에서 제외한다.
 
 결과적으로 현재 V1에서는  
