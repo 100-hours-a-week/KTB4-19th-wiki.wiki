@@ -790,7 +790,7 @@ Docker Image를 생성하여 ECR에 저장하는 과정은 필요하지 않는�
 Frontend Test와 Application Build가 정상적으로 수행되는지만 검증한다.
 
 실제 S3에 저장할 정적 결과물은  
-**Main Branch에 Merge된 최종 코드를 기준으로 Build하여 사용한다.**
+**Main Branch에 Merge된 최종 코드를 기준으로 Build하여 Github Actions Artifact에 저장하여 사용한다.**
 
 > **Frontend Build 결과물 관리 기준**
 >
