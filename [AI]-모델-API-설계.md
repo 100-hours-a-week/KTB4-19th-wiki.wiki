@@ -188,47 +188,67 @@ Backend는 단순 건수·유형별 집계와 관련 해결 이력 선별을 담
 `/health`는 대화 요청 전에 호출하는 API가 아니다. 로드밸런서와 모니터링이 AI Service와 Vector DB 의존성의 준비 상태를 확인하며, 준비되지 않은 경우 `503`을 반환한다.
 
 ### 3. 서비스 전체 구조에서의 역할과 연동 관계
-
 ```mermaid
 flowchart LR
-  FE[Frontend<br/>입주민 대화 · 관리자 인사이트]
-  BE[Service Backend<br/>인증 · 대화 상태 · 민원·해결 이력 · Snapshot]
-  RDB[(Service RDB<br/>민원 · 사진 메타데이터 · 해결 이력)]
-  VDB[(Knowledge VDB<br/>건물 규정 · 공지 · 시설 안내)]
-  SCH[Scheduler<br/>매일 00:00 KST]
-  PERIOD[Insight Batch Worker<br/>최근 7일·직전 7일 구성<br/>관련 해결 이력 조회]
-  SNAP[(Insight Snapshot<br/>GENERATING · READY · EMPTY · FAILED)]
+  subgraph CLIENT["사용자·관리자 화면"]
+    FE["Frontend<br/>입주민 대화 · 관리자 인사이트"]
+  end
 
-  subgraph AI["AI Service (FastAPI)<br/>초기에는 하나의 배포 단위"]
-    CONVERSE["POST /api/v3/ai/converse<br/>실시간 대화 API"]
-    AGENT[AI Agent<br/>route · workflow · response]
-    CI[Complaint Intelligence<br/>텍스트·사진 분석]
-    KR[Knowledge Retrieval<br/>문서 검색·근거 반환]
+  subgraph SERVICE["서비스 운영 영역"]
+    SCHED["Scheduler<br/>매일 00:00 KST"]
+    BE["Service Backend<br/>인증 · 대화 상태 · 민원 저장 · Snapshot 조회"]
+    RDB[("Service RDB<br/>민원 · 해결 이력 · 민원 임베딩")]
+    SNAP[("Insight Snapshot<br/>READY · EMPTY · FAILED")]
+  end
 
-    INSIGHT_API["POST /api/v3/ai/insights/generate<br/>정기 인사이트 API"]
-    IA[Insight Analyzer<br/>공통 이슈 후보 생성]
+  subgraph AI["AI Service (FastAPI) 영역"]
+    CONVERSE["① POST /api/v3/ai/converse<br/>실시간 대화 API"]
+    AGENT["AI Agent<br/>의도 분기 · 대화 흐름"]
+    CI["Complaint Intelligence<br/>텍스트 · 사진 분석"]
+    KR["Knowledge Retrieval<br/>RAG · 근거 반환"]
+    INSIGHT_API["② POST /api/v3/ai/insights/generate<br/>정기 인사이트 API"]
+    IA["Insight Analyzer<br/>공통 이슈 후보 생성"]
 
     CONVERSE --> AGENT
-    AGENT -->|함수 호출| CI
-    AGENT -->|함수 호출| KR
+    AGENT --> CI
+    AGENT --> KR
     INSIGHT_API --> IA
   end
 
-  FE -->|대화·대시보드 요청| BE
+  subgraph KNOWLEDGE["건물 지식 영역"]
+    VDB[("Knowledge VDB<br/>규정 · 공지 · 시설 안내")]
+  end
 
-  BE -->|POST /api/v3/ai/converse| CONVERSE
-  KR -->|건물 문서 검색| VDB
-  AGENT -->|ConverseResponse<br/>route · next_state · draft_patch · citations| BE
+  FE -->|대화 요청| BE
+  BE -->|① 동기 호출| CONVERSE
+  KR -->|문서 검색| VDB
+  AGENT -->|답변 · 근거 · 민원 초안| BE
   BE -->|사용자 접수 확인 후 저장| RDB
 
-  SCH -->|인사이트 배치 시작| BE
-  RDB -->|민원·해결 이력| PERIOD
-  BE -->|분석 기간 구성| PERIOD
-  PERIOD -->|변화가 있을 때만<br/>POST /api/v3/ai/insights/generate| INSIGHT_API
-  IA -->|InsightGenerationResponse<br/>공통 이슈 후보| PERIOD
-  PERIOD -->|검증 후 저장| SNAP
-  SNAP -->|최신 성공 결과 조회| BE
-  BE --> FE
+  SCHED -->|00:00 배치 시작| BE
+  RDB -->|최근/이전 7일 · 해결 이력 조회| BE
+  BE -->|② 변화가 있을 때만 호출| INSIGHT_API
+  IA -->|후보 · 근거 ID| BE
+  BE -->|검증 후 저장| SNAP
+  SNAP -->|최신 결과 조회| BE
+  BE -->|대화 응답 · 인사이트 표시| FE
+
+  classDef endpoint fill:#FFF3BF,stroke:#F59F00,stroke-width:3px,color:#1F2937;
+  classDef backend fill:#E0F2FE,stroke:#0284C7,stroke-width:2px,color:#0F172A;
+  classDef module fill:#F3E8FF,stroke:#9333EA,stroke-width:1.5px,color:#2E1065;
+  classDef data fill:#DCFCE7,stroke:#16A34A,stroke-width:1.5px,color:#14532D;
+  classDef trigger fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
+
+  class CONVERSE,INSIGHT_API endpoint;
+  class BE backend;
+  class AGENT,CI,KR,IA module;
+  class RDB,SNAP,VDB data;
+  class FE,SCHED trigger;
+
+  style CLIENT fill:#F8FAFC,stroke:#94A3B8,stroke-width:1px
+  style SERVICE fill:#EFF6FF,stroke:#60A5FA,stroke-width:2px
+  style AI fill:#FFFBEB,stroke:#F59E0B,stroke-width:2px
+  style KNOWLEDGE fill:#F0FDF4,stroke:#4ADE80,stroke-width:2px
 ```
 
 
