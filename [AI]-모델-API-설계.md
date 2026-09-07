@@ -2,7 +2,7 @@
 
 ### 배경과 설계 목표
 
-집사이(zipsAI)는 입주민이 채팅으로 불편을 설명하면, AI가 건물 문서 기반 안내 또는 민원 초안 작성을 돕고, 관리자는 민원을 확인·처리하며 건물 단위 공통 이슈 후보를 확인하는 주거 관리 서비스다.
+집사이(zipsAI)는 입주민이 채팅으로 불편을 설명하면, AI가 건물 문서 기반 안내 또는 민원 초안 작성을 돕고, 관리자는 민원을 확인·처리하는 주거 관리 서비스다.
 
 AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상태 변경, 알림, 책임·비용 판단은 백엔드와 관리자가 담당한다. 이 문서는 AI 내부 요청·응답 계약을 정의한다.
 
@@ -11,7 +11,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | 구분 | Method | Endpoint | 호출 주체 | 역할 | 
 | --- | --- | --- | --- | --- | 
 | 대화 진입점 | `POST` | `/api/v3/ai/converse` | 백엔드 | 실시간 질의·민원·추가 확인 대화 처리 | 
-| 인사이트 생성 | `POST` | `/api/v3/ai/insights/generate` | 인사이트 배치 워커 | 최근 민원과 해결 이력에서 공통 이슈 후보 생성 | 
+| 인사이트 생성 | `POST` | `/api/v3/ai/insights/generate` | 인사이트 배치 워커 | 민원 DB를 바탕으로 AI 인사이트 생성 | 
 | 상태 확인 | `GET` | `/health` | 로드밸런서·모니터링 | AI와 필수 의존성의 준비 상태 확인 |
 
 `/converse`는 입주민이 기다리는 동기 요청이다.  
@@ -32,31 +32,60 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
     "resident_id": "linda",
     },
   "conversation_id": "conv-001",
-  "trace_id": "conv-001-001",
-  "current_route": null,
-  "conversation_state": null,
+  "trace_id": "conv-001-003",
+  "current_route": "complaint",
+  "conversation_state": "action_selection",
   "message": {
-    "message_id": "msg-001",
-    "text": "물이 안 들어와요",
+    "message_id": "msg-003",
+    "text": null,
     "image_urls": [],
-    "user_action": null
+    "user_action": "REQUEST_REGISTER"
   },
-  "conversation_history": [],
-  "complaint_draft": null
+  "conversation_history": [
+    {
+      "role": "user",
+      "content": "A동 3층 욕실인데 아침부터 온수가 안 나와요."
+    },
+    {
+      "role": "assistant",
+      "content": "해당 내용으로 민원을 접수할까요?"
+    }
+  ],
+  "complaint_draft": {
+    "issue_type": "water_supply",
+    "location": "A동 3층 욕실",
+    "symptom": "아침부터 온수가 나오지 않음",
+    "occurred_at": "2026-09-07T07:30:00+09:00",
+    "image_urls": []
+  }
 }
 ```
 
-| 필드 | 필수 | 설명 |
-| --- | --- | --- |
-| `trace_id` | O | Backend가 생성하는 요청 추적 ID. 응답에도 동일하게 반환한다. |
-| `conversation_id` | O | 대화 이력과 진행 중인 민원 초안을 연결하는 세션 ID다. |
-| `building_id` | O | 건물 문서 검색 범위와 민원 유사도 검색 범위를 제한한다. |
-| `current_route` | X | 진행 중인 흐름의 경로: `complaint`, `knowledge`, `clarify`. 일반 질의가 끝난 경우 `null`이다. |
-| `conversation_state` | X | 진행 상태: `collecting`, `action_selection`, `guiding`, `ready_to_confirm`, `awaiting_inquiry_consent`, `clarifying` 또는 `null`이다. |
-| `resident_context.unit_id` | X | 인증·권한 확인 뒤 Backend가 주입하는 세대 식별자다. |
-| `message` | O | 이번 턴의 `text`, `image_urls`, `user_action` 중 하나 이상을 포함한다. |
-| `conversation_history` | X | 현재 메시지를 제외한 최근 N턴 또는 요약된 대화 맥락이다. |
-| `complaint_draft` | X | Backend가 저장한 진행 중 민원 초안이다. 민원 경로에서만 전달한다. |
+
+필드 | 타입 | 필수 | 설명
+-- | -- | -- | --
+building_id | integer | O | 건물 문서 검색 범위와 서비스 컨텍스트를 위한 건물 ID다.
+resident_context.unit_id | integer | O | 백엔드 DB의 세대 식별자다.
+resident_context.resident_id | string | O | 백엔드 DB의 입주민 식별자다.
+conversation_id | string | O | 대화 이력과 진행 중인 민원 초안을 연결하는 세션 ID다.
+trace_id | string | O | Backend가 AI 호출마다 생성하는 요청 추적 ID다. 응답에도 동일하게 반환한다.
+current_route | string | X | 진행 중인 흐름의 경로다. 허용값: `complaint`, `knowledge`, `clarify`. 진행 중인 흐름이 없으면 null이다.
+conversation_state | string | X | 진행 상태다. 허용값: `collecting`, `action_selection`, `guiding`, `ready_to_confirm`, `awaiting_inquiry_consent`, `clarifying`. `current_route`가 null이면 함께 null이다.
+message.message_id | string | O | 이번 메시지의 백엔드 저장 ID다. 재시도·중복 처리 기준으로 사용한다.
+message.text | string | 조건부 | 이번 턴의 사용자 텍스트다. 버튼 입력 또는 사진만 있으면 null일 수 있다.
+message.image_urls | string | 조건부 | 이번 턴에 새로 첨부한 검증된 이미지 URL 목록이다. 없으면 빈 배열 []이다.
+message.user_action | string | 조건부 | FE 버튼으로 전달된 사용자 선택이다. 허용값: `REQUEST_GUIDE`, `REQUEST_REGISTER`. 일반 텍스트 입력이면 null이다.
+conversation_history.role | string | X | 대화 발화자다. 허용값: user, assistant.
+conversation_history.content | string | X | 해당 발화의 내용이다.
+complaint_draft.issue_type | string | X | 민원 유형이다. 허용값은 서비스 민원 분류 체계를 따른다. 예: water_supply, drain.
+complaint_draft.location | string | X | 민원 발생 위치다. 정보가 아직 없으면 null이다.
+complaint_draft.symptom | string | X | 입주민이 설명한 증상이다.
+complaint_draft.occurred_at | string | X | 불편 발생 또는 인지 시각이다. ISO-8601 형식을 사용하며, 모르면 null이다.
+complaint_draft.image_urls | string | X | 민원에 연결된 이미지 URL 목록이다. 없으면 빈 배열 []이다.
+
+
+<code>current_route</code>는 직전 응답의 경로를 무조건 전달하는 값이 아니다. 아직 끝나지 않은 흐름이 있을 때만 전달하며, <code>current_route</code>가 <code>null</code>이면 <code>conversation_state</code>도 <code>null</code>이어야 한다.
+
 
 `current_route`는 직전 응답의 경로를 무조건 전달하는 값이 아니다. 아직 끝나지 않은 흐름이 있을 때만 전달하며, `current_route=null`이면 `conversation_state`도 `null`이어야 한다.
 
