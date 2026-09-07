@@ -333,44 +333,13 @@ flowchart LR
 각각 어떤 경로로 운영 환경에 반영되는지 정리하였다.
 
 이제 실제 배포 Workflow를  
-**어느 Repository에서 실행하고 관리할지 결정해야 한다.**
+**어느 Repository에서 실행하고 관리할지 결정한다.**
 
-현재 가능한 방식은 크게 세 가지이다.
-
----
-
-#### 1. 각 Application Repo에서 직접 배포
-
-각 Repository가 자신의 배포 산출물을 직접 운영 환경에 반영하는 방식이다.
-
-- Frontend Repo → S3
-- Backend Repo → EC2
-- AI Repo → EC2
-
-**장점**
-- 각 Application이 자신의 배포까지 독립적으로 관리 가능
-
-**현재 V1에서의 문제**
-- Backend와 AI는 동일한 EC2와 Docker Compose를 사용
-- Production EC2 접근 Workflow와 AWS 권한이 여러 Repo로 분산됨
-- 여러 구성요소를 함께 배포할 때 조합과 순서 관리가 필요함
-
-<details>
-<summary><strong>상세 판단</strong></summary>
-
-현재 Backend와 AI는 Cloud Repo가 관리하는 하나의 Docker Compose 안에서 함께 실행된다.
-
-따라서 Backend와 AI Repo가 각각 직접 EC2 배포를 수행하면  
-여러 Repository가 동일한 운영 EC2와 Docker Compose 상태를 변경하게 된다.
-
-현재 V1에서는 운영 구조를 단순하게 유지하는 것이 중요하므로  
-배포 책임을 여러 Repository에 분산하는 방식은 적합하지 않다고 판단하였다.
-
-</details>
+현재 가능한 방식은 크게 두 가지로 볼 수 있다.
 
 ---
 
-#### 2. 모든 배포를 Cloud Repo에서 관리
+#### 1. 모든 배포를 Cloud Repo에서 중앙 관리
 
 Frontend / Backend / AI Repo에서는  
 CI를 통해 배포 가능한 산출물까지만 생성하고,
@@ -379,56 +348,76 @@ CI를 통해 배포 가능한 산출물까지만 생성하고,
 
 **장점**
 - Production 배포 Workflow와 AWS 권한을 한 곳에 집중 가능
-- 여러 구성요소의 배포 조합을 한 곳에서 관리 가능
+- 여러 구성요소를 하나의 배포 묶음으로 관리하기 쉬움
+- 운영 배포 이력을 한 곳에서 확인하기 쉬움
 
-**현재 V1에서의 문제**
-- Frontend는 EC2나 Docker Compose와 관계없이 S3에 배포됨
-- 단순한 Frontend 배포까지 Cloud Repo에 종속됨
+**현재 V1에서의 부담**
+- 배포할 때 다른 Repository의 Main Commit SHA를 Cloud Repo에 다시 전달해야 함
+- Frontend까지 포함하면 Cloud Repo가 전체 서비스 배포를 조정하는 역할까지 담당하게 됨
+- 현재 규모에 비해 중앙 배포 Workflow가 복잡해질 수 있음
 
 <details>
 <summary><strong>상세 판단</strong></summary>
 
-Backend / AI는 Cloud Repo에서 관리하는 Docker Compose를 통해 실행되므로  
-Cloud Repo에서 배포하는 것이 자연스럽다.
+현재 팀은 소규모이며, 일반 배포는 새벽 시간대에 진행하고  
+긴급 상황에서만 즉시 배포하는 구조이다.
 
-반면 Frontend는 Main Commit SHA 기준 Artifact를  
-Production S3에 반영하는 독립적인 구조이다.
+따라서 대규모 서비스처럼 여러 배포를 중앙에서 자동으로 조정하는  
+별도의 배포 오케스트레이션 구조가 반드시 필요한 상황은 아니다.
 
-따라서 Frontend까지 반드시 Cloud Repo에서 배포해야 할  
-기술적인 필요성은 크지 않다.
+특히 각 Application Repo에서 이미 자신의 Main Commit SHA와  
+배포 산출물을 알고 있기 때문에,
+
+이를 다시 Cloud Repo에 전달하여 배포하는 과정은  
+현재 V1에서는 추가적인 절차가 될 수 있다.
 
 </details>
 
 ---
 
-#### 3. 구성요소 특성에 따라 배포 책임 분리
+#### 2. 각 Repository에서 자신의 Application을 직접 배포
 
-각 구성요소의 실제 운영 구조에 따라  
-배포 Workflow의 위치를 나누는 방식이다.
+Frontend / Backend / AI는  
+각자의 Repository에서 자신의 배포 산출물을 운영 환경에 반영한다.
 
-| 구성요소 | 배포 위치 |
+| Repository | 배포 역할 |
 |---|---|
-| **Frontend** | Frontend Repo |
-| **Backend** | Cloud Repo |
-| **AI** | Cloud Repo |
-| **Cloud** | Cloud Repo |
+| **Frontend Repo** | 선택한 SHA Artifact → Production S3 |
+| **Backend Repo** | 선택한 SHA Image → EC2 Backend Container |
+| **AI Repo** | 선택한 SHA Image → EC2 AI Container |
+| **Cloud Repo** | Docker Compose / Nginx 등 운영 설정 관리 및 반영 |
 
-Frontend는 자신의 Artifact를 Production S3에 직접 반영하고,
+Backend와 AI는 동일한 EC2와 Docker Compose를 사용하지만,  
+각 Repository가 별도의 Docker Compose 파일을 관리하는 것은 아니다.
 
-Backend / AI / Cloud는 동일한 EC2와 Docker Compose 운영 구조를 사용하므로  
-Cloud Repo에서 배포를 관리한다.
+**Docker Compose와 Nginx 설정의 기준은 Cloud Repo에서 하나만 관리한다.**
 
-**현재 V1에서는 이 방식이 가장 적합하다.**
+Backend / AI의 배포 Workflow는  
+EC2에 배치된 공통 Docker Compose를 사용하면서  
+**자신의 Image Tag만 선택한 Main Commit SHA로 변경한 뒤 Compose를 실행한다.**
+
+Docker Compose는 기존 실행 상태와 설정을 비교하므로,  
+다른 서비스의 설정이 변경되지 않았다면 해당 Container까지 다시 교체할 필요는 없다.
 
 ---
 
+#### 현재 V1에서의 판단
+
+현재 프로젝트는 **소규모 팀 + EC2 1대 + Docker Compose 구조**이며,  
+일반 배포는 새벽에 진행하고 긴급 상황에서는 빠르게 배포할 수 있어야 한다.
+
+따라서 V1에서는 모든 배포를 Cloud Repo에 중앙화하기보다,  
+**각 Application Repo가 자신의 배포를 직접 수행하는 방식이 더 단순하다.**
+
+개발자가 Production EC2에 직접 접근하는 대신,  
+GitHub Actions가 필요한 AWS 권한을 사용해 배포하도록 구성한다.
+
 > **결정**
 >
-> V1에서는 **구성요소의 운영 방식에 따라 CD Workflow의 실행 위치를 분리한다.**
+> - Frontend → **Frontend Repo에서 S3 배포**
+> - Backend → **Backend Repo에서 EC2 배포**
+> - AI → **AI Repo에서 EC2 배포**
+> - Cloud → **Cloud Repo에서 Docker Compose / Nginx 설정 관리 및 반영**
 >
-> - Frontend → **Frontend Repo에서 Production S3 배포**
-> - Backend / AI → **Cloud Repo에서 Docker Compose를 통해 EC2 배포**
-> - Cloud → **Cloud Repo에서 운영 설정을 EC2에 반영**
->
-> 이를 통해 Frontend의 독립적인 배포 구조는 유지하면서,  
-> 동일한 EC2와 Docker Compose를 사용하는 Backend / AI / Cloud의 운영 배포는 한 곳에서 관리한다.
+> Docker Compose와 Nginx 설정은 **Cloud Repo를 단일 기준으로 유지**하고,  
+> Backend / AI는 공통 Compose에서 자신의 Image Tag만 변경하여 배포한다.
