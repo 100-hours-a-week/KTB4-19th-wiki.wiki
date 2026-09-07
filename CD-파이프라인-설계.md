@@ -412,6 +412,11 @@ Docker Compose는 기존 실행 상태와 설정을 비교하므로,
 개발자가 Production EC2에 직접 접근하는 대신,  
 GitHub Actions가 필요한 AWS 권한을 사용해 배포하도록 구성한다.
 
+단점은 각 Repository에서 직접 배포하는 구조이므로  
+Frontend / Backend / AI / Cloud에는 각각 배포 Workflow가 필요하다.
+
+하지만 현재 레포는 4개정도로 레포의 개수가 많지 않아 충분히 감당이 가능하다고 판단하였다.
+
 > **결정**
 >
 > - Frontend → **Frontend Repo에서 S3 배포**
@@ -421,3 +426,127 @@ GitHub Actions가 필요한 AWS 권한을 사용해 배포하도록 구성한다
 >
 > Docker Compose와 Nginx 설정은 **Cloud Repo를 단일 기준으로 유지**하고,  
 > Backend / AI는 공통 Compose에서 자신의 Image Tag만 변경하여 배포한다.
+
+---
+
+## 4. 운영 환경 접근 방식
+
+앞에서는 각 Repository가 자신의 배포를 직접 수행하고,  
+구성요소별 운영 반영 경로까지 결정하였다.
+
+이제 GitHub Actions Workflow가  
+**실제 AWS 운영 환경에 어떤 방식으로 접근하여 배포를 수행할지 결정한다.**
+
+### GitHub Actions는 AWS에 어떻게 접근할까?
+
+배포 과정에서는 다음 AWS Resource에 접근해야 한다.
+
+- Frontend → Production S3
+- Backend / AI → ECR 및 EC2
+- Cloud → EC2
+
+이때 개발자가 AWS Console이나 Production EC2에 직접 접근하여 배포하지 않고,  
+**GitHub Actions가 필요한 AWS 권한을 사용하여 배포하도록 구성한다.**
+
+GitHub Actions의 AWS 인증 방식으로는  
+장기 Access Key를 저장하는 방식과 OIDC + IAM Role을 사용하는 방식을 고려할 수 있다.
+
+앞선 CI 설계에서도 AWS 접근 방식으로  
+**OIDC + IAM Role을 사용하기로 결정하였다.**
+
+CD에서도 동일한 인증 구조를 사용하여  
+장기 Access Key를 별도로 저장하지 않고,  
+각 Repository의 Workflow에 필요한 배포 권한만 최소한으로 부여한다.
+
+> **결정**
+>
+> CD에서도 GitHub Actions의 AWS 접근은  
+> **OIDC + IAM Role 방식으로 통일한다.**
+>
+> 개발자가 운영 환경에 직접 접근하여 배포하지 않고,  
+> 각 Repository의 Workflow가 필요한 권한만 사용하여 배포한다.
+
+---
+
+## 5. 배포 성공 확인
+
+앞에서는 각 Repository의 GitHub Actions가  
+운영 환경에 변경사항을 반영하는 방식까지 결정하였다.
+
+이제 배포가 실행된 이후  
+**어디까지 확인해야 정상적으로 배포되었다고 판단할지 기준을 정한다.**
+
+---
+
+### 배포 성공 확인의 목적
+
+앞선 CI 단계에서는 이미 다음 항목을 검증하였다.
+
+- Test
+- Application Build
+- Docker Image Build
+
+따라서 CD 이후에 모든 기능을 다시 검증할 필요는 없다.
+
+CD 단계에서 확인해야 하는 핵심은  
+**CI에서 검증한 산출물이 실제 운영 환경에서 정상적으로 실행되고, 사용자의 요청을 받을 수 있는 상태인지 확인하는 것**이다.
+
+현재 V1은 빠른 변경과 피드백 반영이 중요하므로  
+초기부터 많은 Smoke Test나 E2E Test를 추가하기보다  
+**배포 실패를 확인할 수 있는 최소한의 검증만 수행한다.**
+
+---
+
+### V1 배포 성공 확인 범위
+
+| 대상 | 확인 기준 |
+|---|---|
+| **Frontend** | 실제 Production URL에 정상 접근 가능한지 확인 |
+| **Backend** | 외부 API Domain을 통한 Health Check 정상 응답 확인 |
+| **AI / Embedding** | Health Check 정상 응답 확인 |
+| **외부 생성형 AI API** | 배포 성공 조건에서는 제외 |
+
+Backend Health Check를 실제 외부 Domain을 통해 수행하면  
+`외부 요청 → Nginx → Backend` 경로가 함께 확인되므로,  
+현재 V1에서는 Nginx를 별도의 배포 성공 검증 대상으로 추가하지 않는다.
+
+또한 Backend가 사용하는 외부 생성형 AI API는  
+우리 Application의 배포 상태와 별개의 외부 의존성이다.
+
+외부 API의 일시적인 장애로 인해  
+정상적으로 배포된 Backend까지 배포 실패로 판단할 수 있으므로,  
+**외부 AI API 호출 성공 여부는 CD의 배포 성공 조건에 포함하지 않는다.**
+
+---
+
+### 추가 Smoke Check는 필요한가?
+
+대표 읽기 API를 호출하여  
+실제 기능까지 확인하는 Smoke Check를 추가할 수도 있다.
+
+하지만 현재는 CI에서 기능 검증을 수행하고 있으며,  
+V1에서는 배포 검증 자체가 빠른 변경과 피드백 반영을 방해하지 않는 것이 중요하다.
+
+따라서 초기에는 별도의 대표 API Smoke Check까지 추가하지 않는다.
+
+운영 과정에서
+
+**Health Check는 정상인데 실제 API 기능이 반복적으로 실패하는 문제**
+
+가 발생하는 경우에만  
+대표 읽기 API를 이용한 Smoke Check를 추가한다.
+
+> **결정**
+>
+> V1에서는 배포 후 **실제 운영 환경에서 정상적으로 응답하는지만 최소 수준으로 확인한다.**
+>
+> - Frontend → Production URL 확인
+> - Backend → 외부 Domain Health Check
+> - AI / Embedding → Health Check
+>
+> Nginx는 Backend Health Check 과정에서 함께 확인하고,  
+> 외부 생성형 AI API와 별도 Smoke Check는 초기 범위에서 제외한다.
+>
+> **빠른 변경과 피드백 반영을 위해 배포 검증은 필요한 수준까지만 유지한다.**
+---
+
