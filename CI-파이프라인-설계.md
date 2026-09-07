@@ -1,1 +1,452 @@
-.
+## 1. CI 도입과 설계 기준
+
+### 현재 개발·배포 상황 정리
+
+현재 프로젝트는 **초기 V1 단계**이며,  
+실제 사용자 피드백에 따라 기능 수정과 재배포가 반복될 가능성이 높다.
+
+#### 팀 구성
+
+| 역할 | 인원 |
+|---|---:|
+| **풀스택 개발** | 3명 |
+| **AI 개발** | 2명 |
+| **클라우드 / 인프라** | 1명 |
+
+#### Repository 구조
+
+Repository는 하나의 Monorepo가 아니라 다음과 같이 분리되어 있다.
+
+- Frontend Repo
+- Backend Repo
+- AI Repo
+- Cloud Repo
+
+또한 팀에서는 기능 개발 과정에서  
+**Test Code를 작성하는 방향으로 결정한 상태**이다.
+
+---
+
+### CI가 현재 V1에 필요한가?
+
+현재 팀은 소규모이기 때문에 개발자끼리 직접 소통하면서  
+Build와 Test를 수행하는 방식으로도 협업할 수 있다.
+
+따라서 단순히 개발자가 여러 명이라는 이유만으로  
+CI가 반드시 필요한 상황은 아니다.
+
+또한 CI를 도입하면 Workflow 작성과 유지 등  
+추가적인 관리 작업도 발생한다.
+
+#### 현재 V1에서 반복되는 검증
+
+현재 프로젝트는 완성된 서비스를 안정적으로 운영하는 단계가 아니라,  
+실제 사용자에게 V1을 제공하고 피드백을 반영하며 서비스 방향을 검증하는 단계이다.
+
+**V1 개발 흐름**
+
+`사용자 검증 → 피드백 → 기능 수정 → 검증 → 재배포`
+
+사용자 피드백에 따라 코드 변경이 반복되면  
+Build와 Test 역시 계속 다시 수행해야 한다.
+
+특히 각 개발자가 자신의 Branch에서 검증을 완료했더라도,  
+여러 개발자의 변경사항이 Main에 통합되면  
+**통합된 코드 기준으로 다시 Build와 Test를 수행할 필요가 있다.**
+
+또한 현재 팀은 Test Code를 작성하기로 결정하였기 때문에,  
+코드가 변경될 때마다 작성된 Test 역시 반복적으로 실행되어야 한다.
+
+| 현재 상황 | 의미 |
+|---|---|
+| **소규모 팀** | 개발자 간 직접 소통과 수동 검증도 가능 |
+| **코드 변경 반복** | 변경될 때마다 Build / Test 재수행 필요 |
+| **Main 통합** | 통합된 코드 기준으로 다시 검증 필요 |
+| **Test Code 작성** | 코드 변경 시 Test 반복 실행 필요 |
+| **CI 도입** | Workflow 작성과 유지 관리 필요 |
+
+결국 CI가 없다면 이러한 검증 과정을  
+**개발자가 직접 반복해서 수행해야 한다.**
+
+#### CI 도입 판단
+
+위 상황을 기준으로 CI 도입 여부를 정리하면 다음과 같다.
+
+| 판단 기준 | 현재 상황 |
+|---|---|
+| **팀 규모** | 소규모이므로 개발자 간 직접 소통과 수동 검증도 가능 |
+| **서비스 단계** | 실제 사용자 반응을 확인하는 V1 검증 단계 |
+| **변경 가능성** | 사용자 피드백에 따라 코드 수정이 반복될 가능성이 높음 |
+| **Test Code** | 팀에서 작성하기로 결정되어 반복 실행 필요 |
+| **통합 검증** | Main Branch에 변경사항이 합쳐지면 다시 검증 필요 |
+| **CI 운영 부담** | Workflow 구성과 유지 관리 필요 |
+
+CI를 사용하면 코드 변경과 통합이 발생할 때마다  
+팀에서 정한 Build와 Test를 동일한 방식으로 자동 실행할 수 있다.
+
+즉, CI는 새로운 검증 기준을 만드는 것이 아니라  
+**팀에서 이미 정한 검증 과정을 반복적으로 자동 실행하는 역할**을 한다.
+
+> **결정**
+>
+> V1에서는 **CI를 도입한다.**
+>
+> CI가 필요한 이유는 팀 규모가 크기 때문이 아니라,  
+> **반복되는 코드 변경과 통합 과정에서 Build와 Test를 자동으로 동일하게 수행하기 위해서이다.**
+>
+> 다만 CI 과정 자체가 지나치게 길거나 복잡해지면  
+> 실행 시간과 관리 부담이 증가하여 V1의 빠른 피드백 반영을 방해할 수 있다.
+>
+> 따라서 **필요한 검증을 중심으로 CI를 구성하고,  
+> 모든 검증을 처음부터 무조건 자동화하지는 않는다.**
+
+---
+
+### CI 도구 선택
+
+앞에서 현재 V1에서는 반복되는 Build와 Test를 자동화하기 위해  
+**CI를 도입하기로 결정하였다.**
+
+이제 이를 실제로 실행할 CI 도구를 선택한다.
+
+현재 Repository가 GitHub에 있기 때문에,  
+GitHub와 직접 연동할 수 있는 방식과  
+별도의 CI Server를 운영하는 방식을 비교하였다.
+
+#### CI 도구 비교
+
+| 도구 | 특징 | 현재 판단 |
+|---|---|---|
+| **GitHub Actions** | GitHub Repository와 바로 연동 가능하며 별도 CI Server가 필요 없음 | **적합** |
+| **Jenkins 등 별도 CI Server** | 직접 설치·운영하고 Server 상태도 관리해야 함 | 현재 V1에서는 추가 운영 부담 |
+
+현재 V1에서는 CI 자체를 위한 별도 Server를 추가로 운영하는 것보다  
+기존 GitHub Repository에서 바로 Pipeline을 구성할 수 있는 방식이 더 단순하다고 판단하였다.
+
+또한 현재 클라우드 담당자는 GitHub Actions만 사용해보았기 때문에,  
+Jenkins를 사용할 경우 학습에 대한 비용도 무시할 수 없었다.
+
+> **결정**
+>
+> V1의 CI 도구는 **GitHub Actions**를 사용한다.
+
+---
+
+### V1 CI 설계 방향
+
+CI 도입과 도구 선택까지 결정하였으므로,  
+이제 세부 Pipeline을 설계하기 전에 현재 서비스 단계와 팀 상황을 기준으로  
+**V1 CI가 만족해야 할 요구사항과 자동화 범위를 먼저 정의한다.**
+
+#### V1 CI 요구사항
+
+| 현재 상황 | CI에 필요한 요구사항 |
+|---|---|
+| **V1 검증 단계** | 사용자 피드백에 따른 코드 변경과 재검증을 빠르게 반복할 수 있어야 함 |
+| **Test Code 작성** | 코드 변경 시 작성한 Test를 반복적으로 자동 실행할 수 있어야 함 |
+| **Repository 분리** | 각 Repository의 변경을 독립적으로 검증할 수 있어야 함 |
+| **반복되는 Build / Test** | 사람이 매번 동일한 검증을 직접 수행하지 않아도 되어야 함 |
+| **빠른 피드백 반영** | CI 자체의 실행과 관리 부담이 개발 속도를 방해하지 않아야 함 |
+
+> **V1 CI 설계 기준**
+>
+> 반복되는 검증 작업은 자동화하되,  
+> **CI 자체가 V1의 빠른 변경과 피드백 반영을 방해할 정도로 복잡해지지 않도록 한다.**
+
+## 2. CI 자동화 범위 결정
+
+앞에서는 현재 V1에서 CI를 도입하고,
+GitHub Actions를 사용하기로 결정하였다.
+
+또한 반복되는 검증은 자동화하되,
+**CI 자체가 V1의 빠른 변경과 피드백 반영을 방해할 정도로 복잡해지지 않도록 한다**는 설계 기준을 정하였다.
+
+이제 이 기준에 따라
+**CI에서 어디까지 자동화할 것인지 결정한다.**
+
+---
+
+### 전체 CI 자동화 범위
+
+현재 Frontend, Backend, AI는 서로 다른 Repository에서 개발되지만,
+실제 서비스에서는 각 Repository의 결과물이 서로 연결되어 함께 동작한다.
+
+따라서 각 Repository가 개별적으로 정상인지 확인하는 것뿐 아니라,
+
+**서로 다른 Repository의 Version을 함께 조합했을 때도 정상적으로 동작하는지
+CI에서 검증할 필요가 있는지 판단해야 한다.**
+
+이를 기준으로 검증 범위를 두 가지 방향으로 나누어 판단하였다.
+
+#### 방향 1. Repository 내부 검증
+
+현재 Frontend, Backend, AI는 서로 다른 Repository에서 개발되고 있으며,
+각 Repository에서는 코드 변경에 따른 Build와 Test가 반복적으로 발생한다.
+
+따라서 **Repository 내부의 반복 검증은 자동화 효과가 명확하다.**
+
+#### 방향 2. 전체 통합 검증
+
+반면 여러 Repository의 특정 Version을 매번 하나의 환경에 조합하여
+전체 서비스 흐름까지 자동으로 검증하려면 다음과 같은 추가 관리가 필요하다.
+
+- 여러 Repository의 Version 조합
+- 전체 서비스를 실행할 통합 환경
+- 기능 변경에 따른 Test Scenario 수정
+
+현재 V1에서는 사용자 피드백에 따라
+기능과 서비스 흐름 자체가 변경될 가능성이 높다.
+
+따라서 전체 서비스 통합 검증까지 처음부터 CI에 포함하면,
+통합 Test를 유지하기 위한 작업이 증가하여
+앞에서 정의한 **빠른 피드백 반영**이라는 요구사항과 맞지 않는다.
+
+또한 현재 팀은 풀스택 3명, AI 2명 규모이므로
+Frontend, Backend, AI 간 변경사항을 직접 공유하고
+필요한 연동을 개발 과정에서 함께 확인하는 것도 가능한 수준이다.
+
+현재 서비스 역시 많은 독립 서비스가 복잡하게 연결된 구조는 아니기 때문에,
+초기 V1에서는 직접적인 협업과 수동 연동 확인으로도 대응할 수 있다고 판단하였다.
+
+> **초기 V1 CI 자동화 방향**
+>
+> **각 Repository에서 반복적으로 발생하는 검증을 우선 자동화한다.**
+>
+> 여러 Repository를 매번 조합하여
+> 전체 서비스 흐름을 검증하는 자동화는 초기 CI 범위에서는 제외한다.
+
+---
+
+### 전체 구조
+
+초기 V1의 CI는 각 Repository의 변경사항을
+**독립적으로 검증하는 구조**로 시작한다.
+
+```mermaid
+flowchart LR
+
+    FE[Frontend Repo]
+    BE[Backend Repo]
+    AI[AI Repo]
+
+    FE --> FECI[Frontend CI]
+    BE --> BECI[Backend CI]
+    AI --> AICI[AI CI]
+
+    FECI --> FEV[Frontend 검증 완료]
+    BECI --> BEV[Backend 검증 완료]
+    AICI --> AIV[AI 검증 완료]
+
+    CR[Cloud Repo<br/>Docker Compose / Nginx 설정]
+
+    FEV -. 이후 배포 단계에서 사용 .-> CR
+    BEV -. 이후 배포 단계에서 사용 .-> CR
+    AIV -. 이후 배포 단계에서 사용 .-> CR
+
+    CR --> DEPLOY[배포 단계]
+```
+---
+
+### Repository 내부 검증 범위
+
+앞에서는 초기 V1에서
+**각 Repository 내부의 반복 검증을 우선 자동화하기로 결정하였다.**
+
+이에 따라 Repository 내부에서는 다음과 같은 기본 검증을 수행한다.
+
+`정적 검사 → Test → Build / 실행 가능 여부 확인`
+
+- **정적 검사**: 코드 규칙, 타입, 잠재적인 오류 등을 확인
+- **Test**: 작성한 Test Code가 정상적으로 통과하는지 확인
+- **Build / 실행 가능 여부 확인**: Application이 정상적으로 Build되거나 실행 가능한지 확인
+
+> **기본 검증 범위**
+>
+> 초기 V1에서는 각 Repository 내부에서
+> **정적 검사 → Test → Build / 실행 가능 여부 확인**을 기본 검증 범위로 사용한다.
+
+---
+## 3. Repository별 CI 검증 범위
+
+앞에서 Repository 내부에서 수행할  
+**기본 검증 범위를 결정하였다.**
+
+다만 Frontend, Backend, AI, Cloud는  
+역할과 배포 방식이 서로 다르기 때문에  
+모든 Repository에 동일한 검증 과정을 적용하지는 않는다.
+
+이제 각 Repository의 특성을 기준으로  
+**실제로 어떤 검증을 수행할지 구체화한다.**
+
+---
+
+### Frontend Repo CI
+
+Frontend는 **React CSR 기반**이며,  
+Build 과정에서 생성된 정적 파일을 S3에서 제공한다.
+
+| 검증 항목 | 확인 목적 |
+|---|---|
+| **정적 검사** | 코드 규칙, 타입 등 코드 단계에서 확인 가능한 문제를 검증 |
+| **Test** | Frontend 내부의 Unit Test와 필요한 Integration Test가 정상적으로 통과하는지 확인 |
+| **Application Build** | 실제 S3에 배포할 정적 파일이 정상적으로 생성되는지 확인 |
+
+<details>
+<summary><strong>Frontend CI 판단 근거</strong></summary>
+
+Frontend는 서버에서 화면을 동적으로 렌더링하는 구조가 아니라  
+Build 과정에서 생성된 정적 파일을 S3에서 제공한다.
+
+따라서 코드 변경 이후에는  
+Frontend 내부의 기능 검증과 실제 정적 결과물 생성 여부를 반복적으로 확인해야 한다.
+
+여기서 Test는 전체 서비스를 실제 사용자 흐름으로 검증하는 E2E Test가 아니라,  
+**Frontend Repository 내부의 Unit Test와 필요한 Integration Test를 의미한다.**
+
+</details>
+
+> **Frontend CI 검증 범위**
+>
+> `정적 검사 → Test → Application Build`
+
+---
+
+### Backend Repo CI
+
+Backend는 Spring 기반 Application이며,  
+최종적으로 Docker Image 형태로 배포된다.
+
+| 검증 항목 | 확인 목적 |
+|---|---|
+| **정적 검사** | 코드 규칙과 잠재적인 오류 등을 코드 실행 전에 확인 |
+| **Test** | 작성한 Test Code가 변경 이후에도 정상적으로 통과하는지 확인 |
+| **Application Build** | Spring Application이 정상적으로 Build되는지 확인 |
+| **Docker Image Build** | 실제 배포에 사용할 Docker Image가 정상적으로 생성되는지 확인 |
+
+<details>
+<summary><strong>Backend CI 판단 근거</strong></summary>
+
+Frontend와 달리 Backend는  
+Application Build 결과가 그대로 배포되는 것이 아니라  
+Docker Image로 다시 만들어져 EC2에서 실행된다.
+
+따라서 Application Build만 성공하더라도  
+Dockerfile이나 Image 구성에 문제가 있으면 실제 배포 단계에서 실패할 수 있다.
+
+</details>
+
+> **Backend CI 검증 범위**
+>
+> `정적 검사 → Test → Application Build → Docker Image Build`
+
+### AI Repo CI
+
+현재 생성형 AI는 외부 API를 사용하고,  
+자체 서버에서는 **Embedding Model만 Container로 실행**한다.
+
+| 검증 항목 | 확인 목적 |
+|---|---|
+| **정적 검사** | Python 코드 규칙과 잠재적인 오류 등을 코드 실행 전에 확인 |
+| **Test** | 작성한 Test Code가 변경 이후에도 정상적으로 통과하는지 확인 |
+| **Docker Image Build** | 실제 EC2에서 실행할 Embedding Model Image가 정상적으로 생성되는지 확인 |
+
+<details>
+<summary><strong>AI CI 판단 근거</strong></summary>
+
+Embedding Model은 Python Library와 모델 파일 등의 실행 환경에 영향을 받기 때문에,  
+코드 변경 이후 Test를 통해 기능이 정상적으로 동작하는지 확인할 필요가 있다.
+
+또한 실제 운영에서는 Docker Container로 실행되므로,
+
+Dockerfile이나 Library 구성에 문제가 있으면  
+로컬 Test가 정상이어도 배포 단계에서 문제가 발생할 수 있다.
+
+따라서 실제 배포에 사용할 Docker Image가 정상적으로 생성되는지까지 CI에서 확인한다.
+
+</details>
+
+> **AI Repo CI 검증 범위**
+>
+> `정적 검사 → Test → Docker Image Build`
+---
+
+### Cloud Repo CI
+
+Cloud Repo에서는 Application 코드를 직접 관리하거나 Build하는 것이 아니라,  
+**여러 Container를 실제 운영 환경에서 함께 실행하기 위한 구성을 관리한다.**
+
+| 검증 항목 | 확인 목적 |
+|---|---|
+| **Docker Compose 설정 검증** | 여러 Container를 실행하기 위한 Compose 설정에 오류가 없는지 확인 |
+| **Nginx 설정 검증** | Reverse Proxy와 Routing 설정에 문법 오류가 없는지 확인 |
+
+<details>
+<summary><strong>Cloud CI 판단 근거</strong></summary>
+
+앞의 인프라 설계에서는
+
+Nginx, Backend, Embedding Model, MySQL, ChromaDB를  
+하나의 EC2에서 Docker Compose로 함께 운영하기로 결정하였다.
+
+이 중 Backend와 Embedding Model은 각 Repository에서 직접 Docker Image를 만들고,
+
+MySQL, ChromaDB, Nginx는 공식 Image를 사용하는 방향으로 정리하였다.
+
+현재 Cloud Repo에서 관리할 주요 항목은 다음과 같다.
+
+- `docker-compose.yml`
+- Nginx 설정 파일
+
+Docker Compose에서는 Backend와 Embedding Model의 Image와  
+MySQL, ChromaDB, Nginx의 공식 Image를 하나의 실행 구성으로 조합한다.
+
+다만 이는 여러 Application을 함께 실행하여  
+E2E Test를 수행한다는 의미는 아니다.
+
+앞에서 V1의 CI는
+
+**반복되는 검증을 자동화하되, CI 자체의 실행과 관리 부담이 빠른 피드백 반영을 방해하지 않아야 한다**는 기준을 정하였다.
+
+Cloud Repo는 Application Repo에 비해 변경 빈도는 낮을 수 있지만,
+
+Docker Compose나 Nginx 설정의 작은 오류도  
+Container 실행 실패나 요청 Routing 실패처럼 실제 배포 문제로 바로 이어질 수 있다.
+
+반면 `docker compose config`, Nginx 설정 검증은  
+Application Build나 전체 통합 Test에 비해 비교적 가볍게 수행할 수 있다.
+
+따라서 현재 V1에서는
+
+**적은 검증 비용으로 배포 실패 가능성을 줄일 수 있는 기본적인 운영 설정 검증을 CI에 포함한다.**
+
+</details>
+
+> **Cloud Repo CI 검증 범위**
+>
+> `Docker Compose 설정 검증 → Nginx 설정 검증`
+>
+> 전체 서비스를 함께 실행하는 E2E Test까지는 수행하지 않고,  
+> **현재 V1에서 비용 대비 효과가 높은 기본 설정 검증만 자동화한다.**
+
+### Repository별 CI 검증 범위 정리
+
+- Frontend: `정적 검사 → Test → Application Build`
+- Backend: `정적 검사 → Test → Application Build → Docker Image Build`
+- AI: `정적 검사 → Test → Docker Image Build`
+- Cloud: `Docker Compose 설정 검증 → Nginx 설정 검증`
+
+각 Repository에서는 내부 검증까지만 자동화하며,
+여러 Repository를 조합하는 Cross-Repository Integration Test와 E2E Test는
+초기 V1 CI 범위에서 제외한다.
+
+---
+
+> **다음 설계 단계**
+>
+> **이 검증을 어떤 개발 흐름에서 실행할까?**
+>
+> 지금까지는 CI의 자동화 범위와 Repository별 검증 항목을 결정하였다.
+>
+> 이제부터는 이러한 검증을 실제 개발 과정에 적용하기 위해
+> **Branch 전략과 Main Branch 통합 방식을 결정한다.**
+
