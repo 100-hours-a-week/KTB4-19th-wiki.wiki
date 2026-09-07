@@ -185,8 +185,10 @@ Frontend나 AI까지 함께 배포할 필요가 없다.
 현재 규모에서는 여러 Repository에 걸친 변경사항이 발생하더라도  
 개발 과정에서 **어떤 구성요소가 함께 변경되었는지 팀 내에서 직접 공유하고 확인할 수 있는 수준**이다.
 
+오히려 여러 구성요소를 묶어 버저닝 하는것이 시간적으로 낭비일 수 있겠다는 판단이다.
+
 따라서 초기 V1에서는  
-여러 Repository의 변경 관계를 별도의 복잡한 Release 관리 시스템으로 자동 추적하지 않는다.
+여러 Repository의 변경 관계를 별도의 시멘틱 버저닝을 적용하지 않는다.
 
 대신 다음과 같은 방식으로 처리한다.
 
@@ -550,3 +552,211 @@ V1에서는 배포 검증 자체가 빠른 변경과 피드백 반영을 방해�
 > **빠른 변경과 피드백 반영을 위해 배포 검증은 필요한 수준까지만 유지한다.**
 ---
 
+## 6. 배포 실패 처리 및 Rollback
+
+앞에서는 배포 이후 Health Check를 통해  
+실제 운영 환경에서 Application이 정상적으로 응답하는지 확인하기로 하였다.
+
+이제 배포 결과가 정상 기준을 만족하지 못했을 때  
+**어떻게 이전 정상 상태로 복구할지 결정한다.**
+
+---
+
+### 1. 배포 실패 시 어떻게 처리할까?
+
+배포 이후 Health Check가 실패하면  
+새로운 배포 상태를 그대로 유지하지 않는다.
+
+현재 V1은 무중단 배포나 복잡한 자동 복구 구조보다  
+**문제가 발생했을 때 빠르게 정상 상태로 복구하는 것**이 더 중요하다.
+
+따라서 배포 실패 시에는  
+문제를 바로 수정하여 다시 배포하기보다,
+
+**우선 직전 정상 상태로 Rollback하여 서비스를 정상화한 뒤  
+실패 원인을 확인하고 수정한다.**
+
+```mermaid
+flowchart LR
+
+    A["배포 실행"]
+    B["Health Check"]
+    C{"정상?"}
+    D["배포 완료"]
+    E["직전 정상 상태로 Rollback"]
+    F["Rollback 상태 확인"]
+    G["실패 원인 수정"]
+
+    A --> B --> C
+    C -- Yes --> D
+    C -- No --> E
+    E --> F --> G
+```
+
+> **결정**
+>
+> 배포 이후 정상 기준을 만족하지 못하면  
+> **직전 정상 상태로 우선 Rollback한다.**
+>
+> 서비스 정상화 이후 실패 원인을 확인하고 수정한 뒤 다시 배포한다.
+
+---
+
+### 2. Rollback 대상은 어떻게 식별할까?
+
+Rollback을 수행하려면  
+**어떤 상태가 직전 정상 상태였는지 구분할 수 있어야 한다.**
+
+이를 위해 `v1.0.0`, `v1.0.1`과 같은 별도의 Semantic Version을 관리할 수도 있다.
+
+하지만 현재 서비스는 초기 V1 단계이며,  
+사용자 피드백에 따라 기능 변경과 Bug Fix가 반복될 가능성이 높다.
+
+또한 현재 배포는 명확한 Release 단위보다  
+필요한 변경사항을 빠르게 운영에 반영하는 방식에 가깝다.
+
+앞선 CI 설계에서도 이미 Frontend / Backend / AI의 배포 산출물을  
+**Main Commit SHA 기준으로 생성하고 관리**하고 있다.
+
+따라서 V1에서는 별도의 Version 체계를 추가하기보다  
+기존 Main Commit SHA를 그대로 Rollback 식별 기준으로 사용하는 것이 더 단순하다.
+
+| 방식 | 현재 V1에서의 판단 |
+|---|---|
+| **Semantic Versioning** | Release 단위 관리가 추가로 필요하며 현재 V1에서는 관리 부담이 큼 |
+| **Main Commit SHA** | 이미 CI 산출물과 연결되어 있고 별도 Version 관리가 필요 없음 |
+
+> **결정**
+>
+> V1에서는 별도의 Semantic Versioning을 도입하지 않는다.
+>
+> **배포와 Rollback 대상은 Main Commit SHA를 기준으로 식별한다.**
+>
+> 이를 통해 잦은 변경에 대응하면서도  
+> 별도의 Version 관리 부담을 추가하지 않는다.
+
+---
+
+### 직전 정상 SHA는 어디에 저장할까?
+
+앞에서는 배포 실패 시  
+**직전 정상 상태로 Rollback하고, 배포 및 Rollback 대상을 Main Commit SHA로 식별하기로 하였다.**
+
+따라서 Rollback을 빠르게 수행하려면  
+현재 운영 중인 정상 SHA를 별도로 기록해둘 필요가 있다.
+
+현재 고려할 수 있는 방식은 다음과 같다.
+
+| 방식 | 특징 | 현재 판단 |
+|---|---|---|
+| **EC2 로컬 파일** | 구현은 단순하지만 운영 서버와 상태 정보가 함께 묶임 | 보조 수단으로는 가능 |
+| **SSM Parameter Store** | EC2 외부에서 상태값을 관리하고 Workflow에서 직접 조회·갱신 가능 | **적합** |
+| **GitHub Actions 실행 기록** | 별도 저장소는 필요 없지만, 직전 정상 SHA를 자동으로 조회하려면 추가 로직이 필요함 | 보조 이력 용도 |
+| **Cloud Repo 상태 파일** | Git으로 이력 관리 가능하지만 배포마다 Commit 관리가 필요함 | V1에서는 과함 |
+
+현재 V1은 클라우드 담당자가 1명이고,  
+배포 자동화 자체가 새로운 운영 부담이 되지 않는 것이 중요하다.
+
+또한 EC2 장애나 교체와 관계없이 Rollback 기준을 유지하고,  
+각 Repository의 GitHub Actions에서 쉽게 조회·갱신할 수 있어야 한다.
+
+따라서 현재 정상 SHA는  
+**SSM Parameter Store에서 관리하는 방식이 가장 적합하다.**
+
+---
+
+### Parameter Store에는 어떤 값을 저장할까?
+
+별도의 `previous-sha`를 계속 관리하지 않고,  
+**현재 운영 중인 마지막 정상 SHA 하나만 저장한다.**
+
+예를 들어 Backend가 현재 정상적으로 `aaa111` Version으로 운영 중이라면 다음과 같다.
+
+```text
+/prod/backend/current-sha = aaa111
+```
+
+AI도 동일하게 관리할 수 있다.
+
+```text
+/prod/ai/current-sha = bbb222
+```
+
+Rollback용 SHA는 민감 정보가 아니므로  
+Parameter Store의 **Standard String Parameter**로 관리한다.
+
+### Cloud Repo는 예외로 처리
+
+> Cloud Repo는 별도의 배포 산출물이 없기 때문에  
+> Frontend / Backend / AI와 동일하게 `current-sha`를 Parameter Store에 저장하지 않는다.
+>
+> `docker-compose.yml`과 Nginx 설정은 Git 이력으로 관리하고,  
+> 문제 발생 시 **직전 정상 Commit을 기준으로 복구한다.**
+
+---
+
+### 배포할 때는 어떻게 동작할까?
+
+새로운 Backend SHA `ccc333`을 배포한다고 가정한다.
+
+```mermaid
+flowchart LR
+
+    A["Parameter Store<br/>current-sha = aaa111"]
+    B["Workflow에서<br/>OLD_SHA = aaa111"]
+    C["새 SHA ccc333 배포"]
+    D["Health Check"]
+    E["current-sha = ccc333 갱신"]
+    F["aaa111로 Rollback"]
+
+    A --> B --> C --> D
+    D -- 성공 --> E
+    D -- 실패 --> F
+```
+
+배포 Workflow는 다음 순서로 동작한다.
+
+1. Parameter Store에서 현재 정상 SHA 조회
+2. 조회한 값을 Workflow 내부의 `OLD_SHA`로 임시 저장
+3. 새로운 SHA를 운영 환경에 배포
+4. Health Check 수행
+
+#### 배포 성공
+
+Health Check가 성공하면
+
+```text
+current-sha = aaa111
+```
+
+을
+
+```text
+current-sha = ccc333
+```
+
+으로 덮어쓴다.
+
+즉, **새로운 SHA가 다음 Rollback의 기준이 되는 현재 정상 Version**이 된다.
+
+
+#### 배포 실패
+
+Health Check가 실패하면  
+Parameter Store의 `current-sha`는 아직 기존 정상 SHA인 `aaa111`을 유지하고 있다.
+
+따라서 Workflow에서 미리 조회한 `OLD_SHA=aaa111`을 이용하여  
+직전 정상 상태로 Rollback한다.
+
+---
+
+> **결정**
+>
+> V1에서는 현재 운영 중인 정상 SHA를  
+> **SSM Parameter Store의 Standard String Parameter로 관리한다.**
+>
+> Parameter Store에는 구성요소별 **현재 정상 SHA 하나만 저장**하고,  
+> 새 배포가 성공한 경우에만 해당 값을 새로운 SHA로 갱신한다.
+>
+> 배포에 실패한 경우에는 기존 정상 SHA를 이용하여  
+> **직전 정상 상태로 Rollback한다.**
