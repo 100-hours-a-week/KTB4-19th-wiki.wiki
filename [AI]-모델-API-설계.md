@@ -1,5 +1,7 @@
 # 모델 API 설계
 
+📌 [API 시트 바로가기](https://docs.google.com/spreadsheets/d/1cH46jgYsVJIX3xnDq0lcsgSERN3DW_JDxrSUiAB3urA/edit?usp=sharing)
+
 ### 배경과 설계 목표
 
 집사이(zipsAI)는 입주민이 채팅으로 불편을 설명하면, AI가 건물 문서 기반 안내 또는 민원 초안 작성을 돕고, 관리자는 민원을 확인·처리하는 주거 관리 서비스다.
@@ -64,24 +66,24 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
 필드 | 타입 | 필수 | 설명
 -- | -- | -- | --
-building_id | integer | O | 건물 문서 검색 범위와 서비스 컨텍스트를 위한 건물 ID다.
-resident_context.unit_id | integer | O | 백엔드 DB의 세대 식별자다.
-resident_context.resident_id | string | O | 백엔드 DB의 입주민 식별자다.
-conversation_id | string | O | 대화 이력과 진행 중인 민원 초안을 연결하는 세션 ID다.
-trace_id | string | O | Backend가 AI 호출마다 생성하는 요청 추적 ID다. 응답에도 동일하게 반환한다.
-current_route | string | X | 진행 중인 흐름의 경로다. 허용값: `complaint`, `knowledge`, `clarify`. 진행 중인 흐름이 없으면 null이다.
-conversation_state | string | X | 진행 상태다. 허용값: `collecting`, `action_selection`, `guiding`, `ready_to_confirm`, `awaiting_inquiry_consent`, `clarifying`. `current_route`가 null이면 함께 null이다.
-message.message_id | string | O | 이번 메시지의 백엔드 저장 ID다. 재시도·중복 처리 기준으로 사용한다.
-message.text | string | 조건부 | 이번 턴의 사용자 텍스트다. 버튼 입력 또는 사진만 있으면 null일 수 있다.
-message.image_urls | string | 조건부 | 이번 턴에 새로 첨부한 검증된 이미지 URL 목록이다. 없으면 빈 배열 []이다.
-message.user_action | string | 조건부 | FE 버튼으로 전달된 사용자 선택이다. 허용값: `REQUEST_GUIDE`, `REQUEST_REGISTER`. 일반 텍스트 입력이면 null이다.
-conversation_history.role | string | X | 대화 발화자다. 허용값: user, assistant.
-conversation_history.content | string | X | 해당 발화의 내용이다.
-complaint_draft.issue_type | string | X | 민원 유형이다. 허용값은 V1 고정 택소노미 값. `water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `other` 중 하나를 따른다.
-complaint_draft.location | string | X | 민원 발생 위치다. 정보가 아직 없으면 null이다.
-complaint_draft.symptom | string | X | 입주민이 설명한 증상이다.
-complaint_draft.occurred_at | string | X | 불편 발생 또는 인지 시각이다. ISO-8601 형식을 사용하며, 모르면 null이다.
-complaint_draft.image_urls | string | X | 민원에 연결된 이미지 URL 목록이다. 없으면 빈 배열 []이다.
+`building_id` | integer | O | 건물 문서 검색 범위와 서비스 컨텍스트를 위한 건물 ID다.
+`resident_context.unit_id` | integer | O | 백엔드 DB의 세대 식별자다.
+`resident_context.resident_id` | string | O | 백엔드 DB의 입주민 식별자다.
+`conversation_id` | string | O | 대화 이력과 진행 중인 민원 초안을 연결하는 세션 ID다.
+`trace_id` | string | O | 백엔드가 AI 호출마다 생성하는 요청 추적 ID다. 응답에도 동일하게 반환한다.
+`current_route` | string | X | 진행 중인 흐름의 경로다. 허용값: `complaint`, `knowledge`, `clarify`. 진행 중인 흐름이 없으면 null이다.
+`conversation_state` | string | X | 진행 상태다. 허용값: `collecting`, `action_selection`, `guiding`, `ready_to_confirm`, `awaiting_inquiry_consent`, `clarifying`. `current_route`가 null이면 함께 null이다.
+`message.message_id` | string | O | 이번 메시지의 백엔드 저장 ID다. 재시도·중복 처리 기준으로 사용한다.
+`message.text` | string | 조건부 | 이번 턴의 사용자 텍스트다. 버튼 입력 또는 사진만 있으면 null일 수 있다.
+`message.image_urls` | string | 조건부 | 이번 턴에 새로 첨부한 검증된 이미지 URL 목록이다. 없으면 빈 배열 []이다.
+`message.user_action` | string | 조건부 | FE 버튼으로 전달된 사용자 선택이다. 허용값: `REQUEST_GUIDE`, `REQUEST_REGISTER`. 일반 텍스트 입력이면 null이다.
+`conversation_history.role` | string | X | 대화 발화자다. 허용값: `user`, `assistant`.
+`conversation_history.content` | string | X | 해당 발화의 내용이다.
+`complaint_draft.issue_type` | string | X | 민원 유형이다. 허용값은 V1 고정 택소노미 값. `water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `other` 중 하나를 따른다.
+`complaint_draft.location` | string | X | 민원 발생 위치다. 정보가 아직 없으면 null이다.
+`complaint_draft.symptom` | string | X | 입주민이 설명한 증상이다.
+`complaint_draft.occurred_at` | string | X | 불편 발생 또는 인지 시각이다. ISO-8601 형식을 사용하며, 모르면 null이다.
+`complaint_draft.image_urls` | string | X | 민원에 연결된 이미지 URL 목록이다. 없으면 빈 배열 []이다.
 
 
 <code>current_route</code>는 직전 응답의 경로를 무조건 전달하는 값이 아니다. 아직 끝나지 않은 흐름이 있을 때만 전달하며, <code>current_route</code>가 <code>null</code>이면 <code>conversation_state</code>도 <code>null</code>이어야 한다.
@@ -123,7 +125,7 @@ complaint_draft.image_urls | string | X | 민원에 연결된 이미지 URL 목�
 | --- | --- |
 | `route` | AI가 처리한 현재 경로: `complaint`, `knowledge`, `clarify` |
 | `requested_action` | 사용자가 선택했거나 AI가 파악한 목적: `guide`, `register`, `unknown`, `null` |
-| `next_state` | 다음 턴에 Backend가 전달할 상태 |
+| `next_state` | 다음 턴에 백엔드가 전달할 상태 |
 | `reply` | FE에 표시할 응답 문구 |
 | `result.draft_patch` | 기존 `complaint_draft`에 병합할 변경분 |
 | `result.missing_fields` | 민원 접수 전에 추가로 받아야 하는 필드 |
@@ -132,7 +134,7 @@ complaint_draft.image_urls | string | X | 민원에 연결된 이미지 URL 목�
 | `result.image_analysis` | 사진이 있을 때의 증상·위험 신호·OCR 관찰 결과 |
 | `trace_id` | 요청과 동일한 추적 ID |
 
-AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 Backend가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
+AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 백엔드가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
 
 <details>
 <summary><h4>V1 민원 택소노미 보기</h4></summary>
@@ -260,17 +262,40 @@ AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 민�
 {
   "insights": [
     {
-      "insight_type": "POSSIBLE_COMMON_ISSUE",
-      "title": "A동 2라인 배수 관련 민원을 함께 확인해 보세요",
-      "finding": "서로 다른 세대에서 배수 지연 및 물 고임 증상이 관찰되었습니다.",
-      "why_it_matters": "개별 세대 문제가 아니라 공용 배관 영향 가능성도 확인할 필요가 있습니다.",
-      "evidence": [41, 53],
-      "suggested_follow_up": "해당 라인의 공용 배관 및 최근 점검 이력을 확인해 보세요.",
+      "insight_type": "INCREASING_ISSUE",
+      "title": "A동 2라인 배수 민원이 증가했어요",
+      "finding": "최근 7일 A동 2라인에서 배수 관련 민원이 2건 접수되어, 이전 7일의 1건보다 1건 증가했습니다.",
+      "why_it_matters": "서로 다른 세대에서 유사한 배수 증상이 발생해 공용 배관 영향 여부를 확인할 필요가 있습니다.",
+      "metrics": {
+        "recent_count": 2,
+        "previous_count": 1,
+        "delta_count": 1
+      },
+      "evidence": [29, 41, 53],
+      "suggested_follow_up": "A동 2라인의 공용 배관과 최근 점검 이력을 확인해 보세요.",
       "certainty": "REQUIRES_VERIFICATION"
     }
   ]
 }
 ```
+
+
+필드 | 설명
+-- | --
+`insights` | 생성된 인사이트 목록이다. 생성할 인사이트가 없으면 빈 배열 []을 반환한다.
+`insights.insight_type` | 인사이트 유형이다. V1 허용값: `INCREASING_ISSUE`.
+`insights.title` | 관리자 인사이트 목록에 표시할 제목이다.
+`insights.finding` | 최근 7일과 이전 7일 데이터를 비교해 관찰한 변화다. 수치와 위치·유형을 포함한다.
+`insights.why_it_matters` | 관리자가 해당 변화를 확인해야 하는 이유다. 원인이나 수리 필요 여부를 확정하지 않는다.
+`insights.metrics` | 화면에 표시할 백엔드ㅠ 검증 가능 수치다.
+`insights.metrics.recent_count` | 최근 완료된 7일의 해당 그룹 민원 건수다.
+`insights.metrics.previous_count` | 최근 기간 바로 이전 7일의 해당 그룹 민원 건수다.
+`insights.metrics.delta_count` | recent_count - previous_count 값이다.
+`insights.metrics.distinct_unit_count` | 최근 7일 해당 그룹에서 민원을 접수한 서로 다른 세대 수다.
+`insights.evidence` | 분석 근거가 된 원본 민원 ID 목록이다. periods.recent_7d.complaints 또는 periods.previous_7d.complaints에 포함된 complaint_id만 사용할 수 있다.
+`insights.suggested_follow_up` | 관리자가 확인할 다음 작업 제안이다. 민원 상태 변경·공지·알림을 자동 실행하지 않는다.
+`insights.certainty` | 분석 결과의 확실성 상태다. V1 허용값: `REQUIRES_VERIFICATION`.
+
 
 `evidence`에는 요청의 기간별 민원에 포함된 `complaint_id`만 담을 수 있다. AI는 원인·수리 필요 여부를 확정하지 않고, `REQUIRES_VERIFICATION` 상태의 후보와 다음 확인 작업만 반환한다.
 
@@ -289,7 +314,7 @@ AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 민�
 }
 ```
 
-`/health`는 대화 요청 전에 호출하는 API가 아니다. 로드밸런서와 모니터링이 AI Service와 Vector DB 의존성의 준비 상태를 확인하며, 준비되지 않은 경우 `503`을 반환한다.
+`/health`는 대화 요청 전에 호출하는 API가 아니다. 로드밸런서와 모니터링이 AI와 Vector DB 의존성의 준비 상태를 확인하며, 준비되지 않은 경우 `503`을 반환한다.
 
 ### 3. 서비스 전체 구조에서의 역할과 연동 관계
 ```mermaid
@@ -300,12 +325,12 @@ flowchart LR
 
   subgraph SERVICE["서비스 운영 영역"]
     SCHED["Scheduler<br/>매일 05:00 KST"]
-    BE["Service Backend<br/>인증 · 대화 상태 · 민원 저장 · Snapshot 조회"]
+    BE["백엔드<br/>인증 · 대화 상태 · 민원 저장 · Snapshot 조회"]
     RDB[("Service RDB<br/>민원 · 해결 이력 · 민원 임베딩")]
     SNAP[("Insight Snapshot<br/>READY · EMPTY · FAILED")]
   end
 
-  subgraph AI["AI Service (FastAPI) 영역"]
+  subgraph AI["AI (FastAPI) 영역"]
     CONVERSE["① POST /api/v3/ai/converse<br/>실시간 대화 API"]
     AGENT["AI Agent<br/>의도 분기 · 대화 흐름"]
     CI["Complaint Intelligence<br/>텍스트 · 사진 분석"]
@@ -338,13 +363,13 @@ flowchart LR
   BE -->|대화 응답 · 인사이트 표시| FE
 
   classDef endpoint fill:#FFF3BF,stroke:#F59F00,stroke-width:3px,color:#1F2937;
-  classDef backend fill:#E0F2FE,stroke:#0284C7,stroke-width:2px,color:#0F172A;
+  classDef 백엔드 fill:#E0F2FE,stroke:#0284C7,stroke-width:2px,color:#0F172A;
   classDef module fill:#F3E8FF,stroke:#9333EA,stroke-width:1.5px,color:#2E1065;
   classDef data fill:#DCFCE7,stroke:#16A34A,stroke-width:1.5px,color:#14532D;
   classDef trigger fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
 
   class CONVERSE,INSIGHT_API endpoint;
-  class BE backend;
+  class BE 백엔드;
   class AGENT,CI,KR,IA module;
   class RDB,SNAP,VDB data;
   class FE,SCHED trigger;
@@ -358,19 +383,19 @@ flowchart LR
 
 #### 정기 인사이트와 Snapshot 흐름
 
-인사이트 생성은 새 민원이 들어올 때마다 실행하지 않는다. 스케줄러가 매일 `05:00 KST`에 실행되면 Backend가 분석 기준 시각(`data_as_of`)을 정하고, 최근 완료된 7일과 그 직전 완료된 7일의 민원 데이터를 구성한다. 필요하면 관련 해결 이력도 함께 조회한다.
+인사이트 생성은 새 민원이 들어올 때마다 실행하지 않는다. 스케줄러가 매일 `05:00 KST`에 실행되면 백엔드가 분석 기준 시각(`data_as_of`)을 정하고, 최근 완료된 7일과 그 직전 완료된 7일의 민원 데이터를 구성한다. 필요하면 관련 해결 이력도 함께 조회한다.
 
 | 순서 | 담당 | 처리 |
 | --- | --- | --- |
 | 1 | Scheduler | 매일 05:00 KST에 인사이트 배치 시작 |
-| 2 | Backend | 최근 7일·직전 7일 민원과 해결 이력을 구성하고 분석할 변화가 있는지 확인 |
-| 3 | Backend | 유의미한 변화가 있는 경우에만 `GENERATING` Snapshot 생성 |
+| 2 | 백엔드 | 최근 7일·직전 7일 민원과 해결 이력을 구성하고 분석할 변화가 있는지 확인 |
+| 3 | 백엔드 | 유의미한 변화가 있는 경우에만 `GENERATING` Snapshot 생성 |
 | 4 | AI FastAPI | 전달받은 두 기간의 민원과 해결 이력만 바탕으로 공통 이슈 후보 생성 |
-| 5 | Backend | 응답의 근거 ID·형식·확인 필요 문구 검증 |
-| 6 | Backend | 같은 Snapshot에 `READY` 또는 `EMPTY` 저장. 호출 실패 시 `FAILED` |
+| 5 | 백엔드 | 응답의 근거 ID·형식·확인 필요 문구 검증 |
+| 6 | 백엔드 | 같은 Snapshot에 `READY` 또는 `EMPTY` 저장. 호출 실패 시 `FAILED` |
 | 7 | 관리자 화면 | 최신 성공 Snapshot의 인사이트와 `data_as_of`, `analyzed_at` 표시 |
 
-분석할 변화가 없으면 AI API를 호출하지 않는다. Backend는 `EMPTY` Snapshot을 생성하거나 이전 최신 성공 Snapshot을 유지한다. Snapshot ID는 AI 요청 본문으로 전달하지 않는다.
+분석할 변화가 없으면 AI API를 호출하지 않는다. 백엔드는 `EMPTY` Snapshot을 생성하거나 이전 최신 성공 Snapshot을 유지한다. Snapshot ID는 AI 요청 본문으로 전달하지 않는다.
 
 ### 4. 호출 예시와 계약 검증
 
@@ -429,7 +454,7 @@ Content-Type: application/json
 
 #### 4-2. 정기 인사이트 생성
 
-스케줄러는 매일 `05:00 KST`에 배치를 시작한다. Backend가 데이터 변화를 확인한 경우에만 `periods`와 `resolution_history`를 구성해 요청한다.
+스케줄러는 매일 `05:00 KST`에 배치를 시작한다. 백엔드가 데이터 변화를 확인한 경우에만 `periods`와 `resolution_history`를 구성해 요청한다.
 
 ```http
 POST /api/v3/ai/insights/generate
@@ -501,7 +526,7 @@ Content-Type: application/json
 | 대화 | `message`의 텍스트·이미지·버튼 입력 중 하나가 없으면 `400` |
 | 대화 | `current_route=null`인데 `conversation_state`가 있으면 `400` |
 | 대화 | 응답의 `trace_id`가 요청과 다르면 실패 |
-| 인사이트 | `periods.recent_7d.complaints`와 `periods.previous_7d.complaints`가 모두 비어 있으면 Backend는 AI API를 호출하지 않음 |
+| 인사이트 | `periods.recent_7d.complaints`와 `periods.previous_7d.complaints`가 모두 비어 있으면 백엔드는 AI API를 호출하지 않음 |
 | 인사이트 | 반환된 `evidence`가 요청의 기간별 `complaint_id` 밖의 ID를 포함하면 검증 실패 |
 | 인사이트 | `certainty`가 `REQUIRES_VERIFICATION`이 아니면 검증 실패 |
 | 상태 확인 | 모델 또는 Vector DB가 준비되지 않으면 `/health`는 `503` |
