@@ -77,7 +77,7 @@ message.image_urls | string | 조건부 | 이번 턴에 새로 첨부한 검증�
 message.user_action | string | 조건부 | FE 버튼으로 전달된 사용자 선택이다. 허용값: `REQUEST_GUIDE`, `REQUEST_REGISTER`. 일반 텍스트 입력이면 null이다.
 conversation_history.role | string | X | 대화 발화자다. 허용값: user, assistant.
 conversation_history.content | string | X | 해당 발화의 내용이다.
-complaint_draft.issue_type | string | X | 민원 유형이다. 허용값은 서비스 민원 분류 체계를 따른다. 예: water_supply, drain.
+complaint_draft.issue_type | string | X | 민원 유형이다. 허용값은 V1 고정 택소노미 값. `water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `other` 중 하나를 따른다.
 complaint_draft.location | string | X | 민원 발생 위치다. 정보가 아직 없으면 null이다.
 complaint_draft.symptom | string | X | 입주민이 설명한 증상이다.
 complaint_draft.occurred_at | string | X | 불편 발생 또는 인지 시각이다. ISO-8601 형식을 사용하며, 모르면 null이다.
@@ -134,20 +134,41 @@ complaint_draft.image_urls | string | X | 민원에 연결된 이미지 URL 목�
 
 AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 Backend가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
 
+<details>
+<summary><h4>V1 민원 택소노미 보기</h4></summary>
+
+| `issue_type` | 포함 기준 |
+| --- | --- |
+| `water_supply` | 단수, 수압 저하, 온수 미공급 등 급수 문제 |
+| `drain` | 배수 지연, 막힘, 역류 등 배수 문제 |
+| `leak` | 천장·벽·바닥의 물 샘, 누수, 물 고임 |
+| `heating` | 난방 미작동, 보일러 난방 문제 |
+| `electricity` | 정전, 조명·콘센트 등 전기 설비 문제 |
+| `mold` | 곰팡이, 결로 |
+| `pest` | 바퀴벌레 등 해충 출몰 |
+| `facility` | 엘리베이터, 공동 현관, 주차장 등 공용시설 문제 |
+| `noise` | 층간소음, 공사 소음 |
+| `other` | 분류 불가 또는 정보 부족 |
+
+AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 민원 접수 시 아래의 고정 `issue_type` 중 하나를 선택하며, 분류가 어렵거나 정보가 부족하면 `other`로 저장한다. 새로운 유형명을 임의로 생성하지 않는다.
+
+</details>
+
+
 #### 2-2. 인사이트 생성 — `POST /api/v3/ai/insights/generate`
 
-Backend는 매일 `00:00 KST`에 최근 완료된 7일과 그 직전 7일의 민원을 구성한다. 같은 건물 안에서 민원 임베딩을 활용해 관련 해결 이력을 찾을 수 있으나, AI API의 공식 입력은 아래의 `periods`와 `resolution_history`다.
+백엔드는 매일 `05:00 KST`에 최근 완료된 7일과 그 직전 7일의 민원을 구성한다. 같은 건물 안에서 민원 임베딩을 활용해 관련 해결 이력을 찾을 수 있으나, AI API의 공식 입력은 아래 `periods`와 `resolution_history`다.
 
 **요청 예시**
 
 ```json
 {
   "building_id": 1,
-  "data_as_of": "2026-09-03T23:59:59+09:00",
+  "data_as_of": "2026-09-04T04:59:59+09:00",
   "periods": {
     "recent_7d": {
-      "from": "2026-08-28T00:00:00+09:00",
-      "to": "2026-09-03T23:59:59+09:00",
+      "from": "2026-08-28T05:00:00+09:00",
+      "to": "2026-09-04T04:59:59+09:00",
       "complaints": [
         {
           "complaint_id": 41,
@@ -156,33 +177,82 @@ Backend는 매일 `00:00 KST`에 최근 완료된 7일과 그 직전 7일의 민
           "description": "세면대 물이 천천히 내려가고 배수구 주변에 물이 고입니다.",
           "image_observation": "배수구 주변 물 고임",
           "created_at": "2026-09-01T10:00:00+09:00"
+        },
+        {
+          "complaint_id": 53,
+          "location": "A동 2라인 402호 욕실",
+          "issue_type": "drain",
+          "description": "욕실 배수구 물이 고여 잘 빠지지 않습니다.",
+          "image_observation": null,
+          "created_at": "2026-09-02T14:40:00+09:00"
         }
       ]
     },
     "previous_7d": {
-      "from": "2026-08-21T00:00:00+09:00",
-      "to": "2026-08-27T23:59:59+09:00",
-      "complaints": []
+      "from": "2026-08-21T05:00:00+09:00",
+      "to": "2026-08-28T04:59:59+09:00",
+      "complaints": [
+        {
+          "complaint_id": 29,
+          "location": "A동 2라인 202호 욕실",
+          "issue_type": "drain",
+          "description": "세면대 물이 잘 내려가지 않습니다.",
+          "image_observation": null,
+          "created_at": "2026-08-24T16:20:00+09:00"
+        }
+      ]
     }
   },
   "resolution_history": {
-    "from": "2026-07-01T00:00:00+09:00",
-    "to": "2026-09-03T23:59:59+09:00",
-    "cases": []
+    "from": "2026-07-01T05:00:00+09:00",
+    "to": "2026-09-04T04:59:59+09:00",
+    "cases": [
+      {
+        "resolution_case_id": 12,
+        "source_complaint_id": 8,
+        "location": "A동 2라인",
+        "issue_type": "drain",
+        "resolution_summary": "공용 배관 점검 후 이물질을 제거했습니다.",
+        "action_taken": "A동 2라인 공용 배관 세척 및 배수 상태 점검",
+        "resolved_at": "2026-07-18T15:30:00+09:00"
+      }
+    ]
   }
 }
 ```
 
-| 필드 | 필수 | 설명 |
-| --- | --- | --- |
-| `building_id` | O | 분석 대상 건물 ID |
-| `data_as_of` | O | 분석에 포함된 데이터의 최신 기준 시각 |
-| `periods.recent_7d` | O | 최근 완료된 7일의 민원 |
-| `periods.previous_7d` | O | 최근 기간 바로 이전 7일의 민원 |
-| `periods.*.complaints` | O | 기간별 민원 기록. `complaint_id`, 위치, 유형, 개인정보를 마스킹한 설명, 이미지 관찰 결과, 생성 시각을 포함한다. |
-| `resolution_history` | X | 관련 해결 이력. 사례가 없으면 `cases: []`를 전달한다. |
+필드 | 타입 | 필수 | 설명
+-- | -- | -- | --
+`building_id` | integer | O | 분석 대상 건물 ID다.
+`data_as_of` | string | O | 분석에 포함된 데이터의 최신 기준 시각이다. ISO-8601 형식을 사용한다. AI는 이 시각 이후의 데이터가 있다고 가정하지 않는다.
+`periods` | object | O | 비교 분석할 두 기간의 민원 데이터다.
+`periods.recent_7d` | object | O | 최근 완료된 7일의 민원 데이터다.
+`periods.previous_7d` | object | O | recent_7d 바로 이전 완료된 7일의 민원 데이터다. 두 기간은 같은 길이여야 한다.
+`periods.recent_7d.from` | string | O | 최근 7일 분석 기간의 시작 시각이다. ISO-8601 형식을 사용한다.
+`periods.recent_7d.to` | string | O | 최근 7일 분석 기간의 종료 시각이다. ISO-8601 형식을 사용한다.
+`periods.previous_7d.from` | string | O | 이전 7일 분석 기간의 시작 시각이다. ISO-8601 형식을 사용한다.
+`periods.previous_7d.to` | string | O | 이전 7일 분석 기간의 종료 시각이다. ISO-8601 형식을 사용한다.
+`periods.*.complaints` | object | O | 해당 기간에 접수된 민원 기록 목록이다. 민원이 없으면 빈 배열 []이다.
+`periods.*.complaints.complaint_id` | integer | O | 원본 민원 ID다.
+`periods.*.complaints.location` | string | O | 민원 발생 위치다. 위치를 알 수 없으면 null이다.
+`periods.*.complaints.issue_type` | string | O | V1 민원 구조화 결과의 유형이다. 예: drain, water_supply. 분류되지 않았으면 null이다.
+`periods.*.complaints.description` | string | O | 개인정보를 마스킹한 민원 내용 또는 증상 설명이다.
+`periods.*.complaints.image_observation` | string | O | 사진이 있을 때 VLM이 관찰한 증상·에러코드다. 사진 또는 관찰 결과가 없으면 null이다.
+`periods.*.complaints.created_at` | string | O | 민원 접수 시각이다. ISO-8601 형식을 사용한다.
+`resolution_history` | object | X | 관련 과거 해결 이력이다. 관련 사례가 없으면 cases에 빈 배열 []을 전달한다.
+`resolution_history.from` | string | X | 해결 이력 조회 시작 시각이다. ISO-8601 형식을 사용한다.
+`resolution_history.to` | string | X | 해결 이력 조회 종료 시각이다. ISO-8601 형식을 사용한다.
+`resolution_history.cases` | object | X | 관련 해결 사례 목록이다.
+`resolution_history.cases.resolution_case_id` | integer | X | 해결 사례 ID다.
+`resolution_history.cases.source_complaint_id` | integer | X | 해결된 원본 민원 ID다.
+`resolution_history.cases.location` | string | X | 과거 해결 사례의 발생 위치다. 없으면 null이다.
+`resolution_history.cases.issue_type` | string | X | 과거 해결 사례의 민원 유형이다. 없으면 null이다.
+`resolution_history.cases.resolution_summary` | string | X | 해결 결과 요약이다. 없으면 null이다.
+`resolution_history.cases.action_taken` | string | X | 관리자가 실제 수행한 조치다. 없으면 null이다.
+`resolution_history.cases.resolved_at` | string | X | 해결 완료 시각이다. ISO-8601 형식을 사용한다.
 
-Backend는 단순 건수·유형별 집계와 관련 해결 이력 선별을 담당한다. AI는 전달받은 기간 데이터와 해결 이력만 해석해, 관리자가 확인할 공통 이슈 **후보**를 제안한다.
+백엔드는 단순 건수·유형별 집계와 관련 해결 이력 선별을 담당한다. AI는 전달받은 두 기간의 민원과 해결 이력만 해석해, 관리자가 확인할 공통 이슈 후보를 제안한다.
+
 
 **응답 예시**
 
@@ -229,7 +299,7 @@ flowchart LR
   end
 
   subgraph SERVICE["서비스 운영 영역"]
-    SCHED["Scheduler<br/>매일 00:00 KST"]
+    SCHED["Scheduler<br/>매일 05:00 KST"]
     BE["Service Backend<br/>인증 · 대화 상태 · 민원 저장 · Snapshot 조회"]
     RDB[("Service RDB<br/>민원 · 해결 이력 · 민원 임베딩")]
     SNAP[("Insight Snapshot<br/>READY · EMPTY · FAILED")]
@@ -288,11 +358,11 @@ flowchart LR
 
 #### 정기 인사이트와 Snapshot 흐름
 
-인사이트 생성은 새 민원이 들어올 때마다 실행하지 않는다. 스케줄러가 매일 `12:00 KST`에 실행되면 Backend가 분석 기준 시각(`data_as_of`)을 정하고, 최근 완료된 7일과 그 직전 완료된 7일의 민원 데이터를 구성한다. 필요하면 관련 해결 이력도 함께 조회한다.
+인사이트 생성은 새 민원이 들어올 때마다 실행하지 않는다. 스케줄러가 매일 `05:00 KST`에 실행되면 Backend가 분석 기준 시각(`data_as_of`)을 정하고, 최근 완료된 7일과 그 직전 완료된 7일의 민원 데이터를 구성한다. 필요하면 관련 해결 이력도 함께 조회한다.
 
 | 순서 | 담당 | 처리 |
 | --- | --- | --- |
-| 1 | Scheduler | 매일 00:00 KST에 인사이트 배치 시작 |
+| 1 | Scheduler | 매일 05:00 KST에 인사이트 배치 시작 |
 | 2 | Backend | 최근 7일·직전 7일 민원과 해결 이력을 구성하고 분석할 변화가 있는지 확인 |
 | 3 | Backend | 유의미한 변화가 있는 경우에만 `GENERATING` Snapshot 생성 |
 | 4 | AI FastAPI | 전달받은 두 기간의 민원과 해결 이력만 바탕으로 공통 이슈 후보 생성 |
@@ -359,7 +429,7 @@ Content-Type: application/json
 
 #### 4-2. 정기 인사이트 생성
 
-스케줄러는 매일 `00:00 KST`에 배치를 시작한다. Backend가 데이터 변화를 확인한 경우에만 `periods`와 `resolution_history`를 구성해 요청한다.
+스케줄러는 매일 `05:00 KST`에 배치를 시작한다. Backend가 데이터 변화를 확인한 경우에만 `periods`와 `resolution_history`를 구성해 요청한다.
 
 ```http
 POST /api/v3/ai/insights/generate
