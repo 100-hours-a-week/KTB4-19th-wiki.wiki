@@ -692,3 +692,279 @@ CI가 실패한 경우에는
 >
 > 이제부터는 Main에 통합된 코드를 기준으로  
 > **Docker Image와 Frontend Build 결과물을 어떻게 생성하고 관리할지 결정한다.**
+
+## 6. 배포 산출물 관리
+
+앞에서는 CI의 실행 시점과 실패 처리 기준을 결정하였다.
+
+이제부터는 Main에 통합된 코드를 기준으로  
+**Docker Image와 Frontend Build 결과물을 어떻게 생성하고 관리할지 결정한다.**
+
+---
+
+### Docker Image 관리 기준
+
+앞의 인프라 설계에서는  
+Backend와 Embedding Model을 Docker Container로 실행하기로 하였으며,
+
+직접 Build한 Docker Image는  
+**Amazon ECR에 저장하여 관리**하기로 하였다.
+
+또한 Image Version은 `latest`와 같이 변경 가능한 Tag만 사용하는 것이 아니라,
+
+**Git Commit SHA를 Tag로 사용하여 어떤 코드에서 생성된 Image인지 추적할 수 있도록 계획하였다.**
+
+추가로 운영 중 특정 시점을 안정적인 기준점이나 Rollback 지점으로 판단한 경우에는,
+
+**동일한 Image에 `v1.0.0`과 같은 Version Tag를 추가하여 관리한다.**
+
+이를 통해 Image와 Source Code Version을 연결하고,  
+이후 동일한 Image를 다시 사용할 수 있도록 한다.
+
+> **기존 인프라 설계 기준**
+>
+> - Backend / Embedding Model은 직접 Docker Image Build
+> - Docker Image는 Amazon ECR에 저장
+> - Image Version은 Git Commit SHA 기준으로 관리
+> - 안정적인 기준점에는 `v1.0.0`과 같은 Version Tag 추가
+> - Image Build와 실제 Production 배포는 분리
+
+이제 이 기준을 바탕으로  
+**PR에서 검증한 Image를 어떻게 처리하고, 실제 ECR에 저장할 Image를 어느 시점에 생성할지 결정한다.**
+
+---
+
+### Docker Image 생성 및 저장 시점
+
+Pull Request 단계에서는  
+Docker Image가 정상적으로 Build되는지만 검증한다.
+
+실제로 보관하여 이후 사용할 Image는
+
+**Main Branch에 Merge된 최종 Commit을 기준으로 다시 Build하고,  
+해당 Commit SHA를 Tag로 적용하여 ECR에 Push한다.**
+
+이렇게 하면 PR 단계의 검증용 Image와  
+실제 운영에 사용할 Image의 역할을 구분할 수 있다.
+
+또한 ECR에 저장된 Image가  
+어떤 Main Commit에서 생성되었는지도 명확하게 추적할 수 있다.
+
+> **Docker Image 생성 및 저장 기준**
+>
+> `Pull Request`
+>
+> → Docker Image Build 가능 여부 검증  
+> → `Main Merge`  
+> → 최종 Main Commit 기준 Image Build  
+> → Commit SHA Tag 적용  
+> → Amazon ECR Push
+
+---
+
+### Frontend Build 결과물 관리 기준
+
+Frontend는 React CSR 기반으로,
+
+Docker Image가 아니라  
+**Application Build를 통해 생성된 정적 파일을 S3에서 제공**한다.
+
+따라서 Backend와 Embedding Model처럼  
+Docker Image를 생성하여 ECR에 저장하는 과정은 필요하지 않는다.
+
+현재 CI에서는 Pull Request 단계에서  
+Frontend Test와 Application Build가 정상적으로 수행되는지만 검증한다.
+
+실제 S3에 저장할 정적 결과물은  
+**Main Branch에 Merge된 최종 코드를 기준으로 Build하여 사용한다.**
+
+> **Frontend Build 결과물 관리 기준**
+>
+> `Pull Request`
+>
+> → Test / Application Build 검증  
+> → `Main Merge`  
+> → 최종 Main 기준 Application Build  
+> → 정적 Build 결과물 생성  
+> S3 반영은 이후 배포 단계에서 결정한다.
+
+---
+
+### ECR Image Lifecycle 기준
+
+현재 V1은 사용자 피드백에 따른 기능 수정과 Bug Fix가 반복되고,  
+여러 개발자가 동시에 작업하므로 Main Merge가 자주 발생할 가능성이 높다.
+
+초기에는 하루 **1~3회 정도의 Main Merge**가 발생할 수 있다고 가정한다.
+
+주 5일 기준으로 보면 약 **주 5~15회의 변경**이 발생할 수 있으므로,  
+최근 **30개의 Commit SHA Image를 보관**한다.
+
+이를 통해 변경 빈도에 따라 약 **2~6주 정도의 최근 Image 이력**을 유지하면서,  
+필요한 경우 이전 Version으로 Rollback할 수 있도록 한다.
+
+| Image 유형 | 보관 기준 |
+|---|---|
+| **Commit SHA Tag Image** | 최근 **30개** 보관 |
+| **Untagged Image** | 생성 후 **7일**이 지나면 자동 삭제 |
+| **Version Tag Image (`v1.0.0` 등)** | 안정적인 Rollback 기준으로 별도 보관 |
+
+> **결정**
+>
+> 초기 V1에서는 하루 1~3회 정도의 Main Merge를 기준으로  
+> **최근 SHA Image 30개를 유지한다.**
+>
+> Tag가 없는 Untagged Image는 7일 후 자동 삭제하고,  
+> `v1.0.0`과 같은 안정적인 기준점 Image는 자동 삭제 대상에서 제외한다.
+
+---
+
+> **다음 설계 단계**
+>
+> **CI Workflow는 어떤 환경에서 실행하고, AWS에는 어떻게 접근할까?**
+>
+> 지금까지는 Main에 통합된 코드를 기준으로  
+> **Docker Image와 Frontend Build 결과물의 생성·저장·보관 기준을 결정하였다.**
+>
+> 이제부터는 GitHub Actions Workflow를 실행할 Runner와  
+> **AWS 접근 방식 및 ECR 권한 기준을 결정한다.**
+
+## 7. CI 실행 환경 및 AWS 접근
+
+앞에서는 Main에 통합된 코드를 기준으로  
+Docker Image와 Frontend Build 결과물의 생성·저장·보관 기준을 결정하였다.
+
+이제 실제 CI Workflow를  
+**어떤 환경에서 실행하고, AWS에는 어떤 방식으로 접근할지 결정한다.**
+
+---
+
+### GitHub Actions Runner 방식
+
+앞에서는 CI 도구로 GitHub Actions를 사용하고,  
+PR을 기준으로 Repository별 검증을 자동 실행하기로 하였다.
+
+이제 이러한 Workflow를  
+**어떤 Runner에서 실행할 것인지** 결정한다.
+
+GitHub Actions Runner는 크게  
+GitHub에서 제공하는 **GitHub-hosted Runner**와  
+직접 운영하는 **Self-hosted Runner**로 나눌 수 있다.
+
+| 방식 | 특징 | 현재 판단 |
+|---|---|---|
+| **GitHub-hosted Runner** | 별도 Server 운영 없이 GitHub에서 제공하는 실행 환경 사용 | **적합** |
+| **Self-hosted Runner** | 직접 Server를 구성하고 Runner 상태와 실행 환경을 관리해야 함 | 현재 V1에서는 추가 운영 부담 |
+
+현재 팀은 클라우드 담당자가 1명이며,  
+V1에서는 사용자 피드백에 따른 기능 변경과 검증을 빠르게 반복하는 것이 중요하다.
+
+Self-hosted Runner를 사용하면  
+Runner Server의 설치, 업데이트, 장애 대응, 실행 환경 관리까지 추가로 담당해야 한다.
+
+반면 현재 CI는 Test, Application Build, Docker Image Build 등  
+일반적인 검증 작업이 중심이므로,  
+별도의 전용 실행 환경이 반드시 필요한 상황은 아니다.
+
+> **결정**
+>
+> V1 CI는 **GitHub-hosted Runner**를 사용한다.
+>
+> 별도의 Self-hosted Runner 운영은 현재 범위에서 제외하고,  
+> 추후 전용 실행 환경이나 특수한 자원이 필요한 경우 다시 검토한다.
+
+---
+
+### AWS 접근 및 ECR 권한 기준
+
+GitHub Actions가 ECR에 Image를 Push하려면 AWS 인증이 필요하다.
+
+장기 Access Key를 사용하면  
+Key 노출, 교체, 폐기·재발급 등의 관리가 필요하고,  
+외부에 장기간 자격증명을 저장해야 하는 보안 부담도 발생한다.
+
+따라서 현재 V1에서는  
+**장기 Access Key를 저장하지 않고, OIDC + IAM Role을 통해  
+GitHub Actions 실행 시 필요한 임시 권한만 부여하는 방식**을 사용한다.
+
+| 주체 | 권한 |
+|---|---|
+| **GitHub Actions** | ECR Push |
+| **EC2** | ECR Pull |
+
+> **결정**
+>
+> GitHub Actions의 AWS 접근은 **OIDC + IAM Role**을 사용하고,  
+> 각 주체에는 필요한 ECR 권한만 최소한으로 부여한다.
+
+---
+
+> **다음 설계 단계**
+>
+> **지금까지 결정한 CI 흐름을 하나의 Pipeline으로 정리한다.**
+
+---
+
+## 8. 최종 CI Pipeline
+
+지금까지 결정한 Branch 전략, Repository별 검증 범위,  
+Main 통합 규칙, CI 실행 시점, 배포 산출물 관리 기준을  
+하나의 흐름으로 정리하면 다음과 같다.
+
+```mermaid
+flowchart TB
+
+    FE["Frontend Repo<br/>feature/* 또는 fix/*"]
+    BE["Backend Repo<br/>feature/* 또는 fix/*"]
+    AI["AI Repo<br/>feature/* 또는 fix/*"]
+    CL["Cloud Repo<br/>feature/* 또는 fix/*"]
+
+    FE --> FEPR["Pull Request"]
+    BE --> BEPR["Pull Request"]
+    AI --> AIPR["Pull Request"]
+    CL --> CLPR["Pull Request"]
+
+    FEPR --> FECI["Frontend CI<br/>Test → Application Build"]
+    BEPR --> BECI["Backend CI<br/>Test → Application Build → Docker Image Build"]
+    AIPR --> AICI["AI CI<br/>Test → Docker Image Build"]
+    CLPR --> CLCI["Cloud CI<br/>Docker Compose 설정 검증 → Nginx 설정 검증"]
+
+    FECI --> FEM["Main Merge"]
+    BECI --> BEM["Main Merge"]
+    AICI --> AIM["Main Merge"]
+    CLCI --> CLM["Main Merge"]
+
+    FEM --> FEBUILD["최종 Main 기준<br/>Frontend Build 결과물 생성"]
+
+    BEM --> BEIMG["최종 Main Commit 기준<br/>Docker Image Build"]
+    BEIMG --> BETAG["Commit SHA Tag"]
+    BETAG --> BEECR["Amazon ECR"]
+
+    AIM --> AIIMG["최종 Main Commit 기준<br/>Docker Image Build"]
+    AIIMG --> AITAG["Commit SHA Tag"]
+    AITAG --> AIECR["Amazon ECR"]
+
+    CLM --> CLOUDMAIN["운영 설정 기준<br/>docker-compose.yml / Nginx"]
+```
+
+### 최종 정리
+
+현재 V1의 CI는 **Pull Request를 중심으로 각 Repository의 변경사항을 검증하고, 검증을 통과한 변경사항만 Main Branch에 통합하는 구조**로 설계하였다.
+
+| Repository | PR 단계 검증 | Main Merge 이후 |
+|---|---|---|
+| **Frontend** | Test → Application Build | 최종 Main 기준 정적 Build 결과물 생성 |
+| **Backend** | Test → Application Build → Docker Image Build | 최종 Main Commit 기준 Image Build → SHA Tag → ECR 저장 |
+| **AI** | Test → Docker Image Build | 최종 Main Commit 기준 Image Build → SHA Tag → ECR 저장 |
+| **Cloud** | Docker Compose 설정 검증 → Nginx 설정 검증 | 운영 설정 기준으로 관리 |
+
+> **V1 CI 핵심 기준**
+>
+> - Repository 내부 검증을 우선한다.
+> - 검증을 통과한 변경사항만 Main에 통합한다.
+> - Backend / AI 배포 Image는 Main Commit SHA 기준으로 관리한다.
+> - Frontend의 S3 반영과 Backend / AI의 EC2 반영은 **배포 단계로 분리한다.**
+> - Cross-Repository Integration Test와 E2E 등 복잡한 자동화는 초기 V1 범위에서 제외한다.
+
+결과적으로 현재 V1에서는  
+**빠른 변경과 피드백 반영을 유지하면서, 반복적으로 필요한 검증과 배포 산출물 관리만 CI로 자동화한다.**
