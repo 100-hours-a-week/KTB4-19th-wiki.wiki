@@ -8,13 +8,15 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
 ### 1. API 엔드포인트와 역할
 
-| 구분 | Method | Endpoint | 호출 주체 | 역할 | 정상 결과 |
-| --- | --- | --- | --- | --- | --- |
-| 대화 진입점 | `POST` | `/api/v3/ai/converse` | Service Backend | 실시간 질의·민원·추가 확인 대화 처리 | `ConverseResponse` |
-| 인사이트 생성 | `POST` | `/api/v3/ai/insights/generate` | 인사이트 배치 워커 | 최근 민원과 해결 이력에서 공통 이슈 후보 생성 | `InsightGenerationResponse` |
-| 상태 확인 | `GET` | `/health` | 로드밸런서·모니터링 | AI Service와 필수 의존성의 준비 상태 확인 | `200` 또는 `503` |
+| 구분 | Method | Endpoint | 호출 주체 | 역할 | 
+| --- | --- | --- | --- | --- | 
+| 대화 진입점 | `POST` | `/api/v3/ai/converse` | 백엔드 | 실시간 질의·민원·추가 확인 대화 처리 | 
+| 인사이트 생성 | `POST` | `/api/v3/ai/insights/generate` | 인사이트 배치 워커 | 최근 민원과 해결 이력에서 공통 이슈 후보 생성 | 
+| 상태 확인 | `GET` | `/health` | 로드밸런서·모니터링 | AI와 필수 의존성의 준비 상태 확인 |
 
-`/converse`는 입주민이 기다리는 동기 요청이다. `/insights/generate`는 매일 `00:00 KST`에 실행되는 배치 경로이며, 관리자 화면은 AI 응답이 아닌 Backend가 저장한 최신 Insight Snapshot을 조회한다.
+`/converse`는 입주민이 기다리는 동기 요청이다.  
+`/insights/generate`는 매일 `05:00 KST`에 실행되는 배치 경로이며, 민원 DB에서 조회한 최근 2주간의 민원 정보를 바탕으로 AI 인사이트를 생성한다.
+
 
 ### 2. API 입/출력 계약
 
@@ -24,12 +26,15 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
 ```json
 {
-  "trace_id": "01JQ7X8K2M-001",
-  "conversation_id": "conv-001",
   "building_id": 1,
+  "resident_context": { 
+    "unit_id": 57,
+    "resident_id": "linda",
+    },
+  "conversation_id": "conv-001",
+  "trace_id": "conv-001-001",
   "current_route": null,
   "conversation_state": null,
-  "resident_context": { "unit_id": 57 },
   "message": {
     "message_id": "msg-001",
     "text": "물이 안 들어와요",
