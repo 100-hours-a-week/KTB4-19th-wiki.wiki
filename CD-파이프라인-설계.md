@@ -44,11 +44,18 @@ CD가 반드시 필요한 상황은 아니다.
 #### 현재 V1에서 반복되는 배포 작업
 
 앞선 CI 설계에서는 Main Branch에 통합된 코드를 기준으로  
-Backend와 AI의 Docker Image를 생성하고, Commit SHA Tag를 적용하여 ECR에 저장하도록 하였다.
+배포 가능한 산출물을 Main Commit SHA 기준으로 관리하도록 하였다.
 
-실제 운영 배포 시에는 다음과 같은 작업이 필요하다.
+- **Frontend** → Main Commit SHA 기준 Build Artifact 생성
+- **Backend** → Main Commit SHA Tag를 적용한 Docker Image를 ECR에 저장
+- **AI** → Main Commit SHA Tag를 적용한 Docker Image를 ECR에 저장
 
-`배포할 Version 결정 → 운영 서버 접근 → ECR Image Pull → Image Tag 반영 → Docker Compose 실행 → Container 상태 확인`
+따라서 실제 운영 배포에서는  
+배포할 SHA를 결정한 이후 해당 산출물을 운영 환경에 반영하는 작업이 필요하다.
+
+Backend와 AI를 기준으로 보면 다음과 같은 과정이 반복된다.
+
+`배포할 SHA 결정 → 운영 서버 반영 → ECR Image Pull → Image Tag 적용 → Docker Compose 실행 → Container 상태 확인`
 
 현재 V1은 사용자 피드백에 따라 코드 변경과 Bug Fix가 자주 발생할 가능성이 있다.
 
@@ -92,12 +99,8 @@ Backend와 AI의 Docker Image를 생성하고, Commit SHA Tag를 적용하여 EC
 따라서 현재 V1에서 CD 도입의 핵심 판단 기준은  
 **배포 횟수가 많은가가 아니라, 운영 배포를 특정 담당자와 운영 서버 직접 접근에 의존하는 구조를 계속 유지할 것인가**이다.
 
-또한 실제 배포 과정은
-
-`Image Pull → Tag 반영 → Docker Compose 실행 → Container 상태 확인`
-
-처럼 대부분 동일한 절차를 반복하므로  
-이 부분은 자동화하기에 적합하다.
+또한 실제 배포 과정은 대부분 정해진 절차를 반복하므로  
+자동화하기에 적합하다.
 
 > **결정**
 >
@@ -111,14 +114,6 @@ Backend와 AI의 Docker Image를 생성하고, Commit SHA Tag를 적용하여 EC
 
 ---
 
-> **다음 설계 단계**
->
-> **CD를 어떤 방식으로 운영할까?**
->
-> CD 도입을 결정하였으므로,  
-> 다음으로 **Continuous Delivery와 Continuous Deployment 중 현재 V1에 어떤 방식이 적합한지 판단한다.**
-
----
 ### Continuous Delivery와 Continuous Deployment 중 어떤 방식이 적합한가?
 
 앞에서 일반 변경은  
@@ -129,18 +124,311 @@ Backend와 AI의 Docker Image를 생성하고, Commit SHA Tag를 적용하여 EC
 
 반면 **Continuous Delivery**는  
 배포 가능한 상태까지 자동으로 준비하고,  
-실제 운영 배포 시점과 Version은 사람이 결정할 수 있다.
+실제 운영 배포 시점과 배포 대상을 사람이 결정할 수 있다.
 
 이는 현재 V1의 운영 방식과 잘 맞는다.
 
 - 일반 변경 → 새벽 시간대에 배포
 - 긴급 변경 → 필요 시 즉시 배포
-- 배포 Version → 여러 SHA Image 중 사람이 선택
+- 배포 대상 → 각 구성요소의 Main Commit SHA를 기준으로 사람이 선택
 
 > **결정**
 >
 > V1에서는 **Continuous Delivery** 방식을 사용한다.
 >
 > 변경사항은 배포 가능한 상태까지 자동으로 준비하되,  
-> **실제 운영 배포 시점과 Version은 사람이 결정한다.**
+> **실제 운영 배포 시점과 배포 대상은 사람이 결정한다.**
 
+---
+
+## 2. 배포 대상 선택
+
+앞에서는 V1에서 Continuous Delivery 방식을 사용하여  
+배포 가능한 상태까지는 자동으로 준비하되,  
+**실제 운영 배포 시점과 배포 대상은 사람이 결정하기로 하였다.**
+
+따라서 CD의 첫 단계에서는  
+CI에서 준비된 여러 배포 산출물 중 **무엇을 실제 운영 환경에 반영할지 결정해야 한다.**
+
+현재 Frontend, Backend, AI, Cloud는 서로 다른 Repository로 분리되어 있으며,  
+각 Repository의 변경사항이 항상 동시에 배포되어야 하는 것은 아니다.
+
+따라서 먼저  
+**어떤 구성요소를 배포할지와, 해당 구성요소의 어떤 Main Commit을 배포 대상으로 선택할지 정한다.**
+
+---
+
+### 어떤 구성요소를 배포할까?
+
+현재 Frontend, Backend, AI, Cloud는 서로 다른 Repository로 분리되어 있으며,  
+각 구성요소의 변경사항이 항상 동시에 발생하는 것은 아니다.
+
+예를 들어 Backend의 Bug Fix만 발생한 경우에는  
+Frontend나 AI까지 함께 배포할 필요가 없다.
+
+따라서 V1에서는  
+**변경된 구성요소만 독립적으로 배포하는 것을 기본으로 한다.**
+
+#### 여러 구성요소가 함께 변경되는 경우
+
+반면 하나의 기능 변경이 여러 구성요소에 걸쳐 있는 경우에는  
+관련된 구성요소를 함께 배포해야 할 수 있다.
+
+현재 팀은 다음과 같은 소규모 구성이다.
+
+| 역할 | 인원 |
+|---|---:|
+| **풀스택 개발** | 3명 |
+| **AI 개발** | 2명 |
+| **클라우드 / 인프라** | 1명 |
+
+현재 규모에서는 여러 Repository에 걸친 변경사항이 발생하더라도  
+개발 과정에서 **어떤 구성요소가 함께 변경되었는지 팀 내에서 직접 공유하고 확인할 수 있는 수준**이다.
+
+따라서 초기 V1에서는  
+여러 Repository의 변경 관계를 별도의 복잡한 Release 관리 시스템으로 자동 추적하지 않는다.
+
+대신 다음과 같은 방식으로 처리한다.
+
+```mermaid
+flowchart LR
+
+    A["여러 Repository에 걸친 변경 발생"]
+    B["팀 내에서 함께 배포할 구성요소 확인"]
+    C["각 구성요소의 Main Commit SHA 선택"]
+    D["하나의 배포 묶음으로 운영 환경에 반영"]
+
+    A --> B --> C --> D
+```
+
+즉, 현재 V1에서는  
+**팀 내 소통을 통해 함께 배포해야 하는 구성요소를 확인하고,  
+필요한 구성요소를 하나의 배포 묶음으로 처리한다.**
+
+> **결정**
+>
+> V1에서는 **구성요소별 독립 배포를 기본으로 한다.**
+>
+> 여러 구성요소가 하나의 기능 변경에 함께 포함된 경우에는  
+> 현재 소규모 팀의 직접적인 소통을 통해 함께 배포해야 할 대상을 확인한다.
+>
+> 이후 필요한 구성요소의 Main Commit SHA를 함께 선택하여  
+> 하나의 배포 묶음으로 운영 환경에 반영한다.
+
+---
+
+### 어떤 Main Commit을 배포할까?
+
+앞선 CI 설계에서는 Main Branch에 Merge된 최종 Commit을 기준으로  
+배포 가능한 산출물을 생성하고 보관하기로 하였다.
+
+- Frontend → Main Commit SHA 기준 GitHub Actions Artifact
+- Backend → Main Commit SHA Tag Docker Image → Amazon ECR
+- AI → Main Commit SHA Tag Docker Image → Amazon ECR
+
+따라서 CD에서는 새로운 배포 Version을 다시 만들기보다,  
+**CI에서 이미 생성된 Main Commit SHA 기준 산출물 중 실제 운영에 반영할 대상을 선택한다.**
+
+Main Branch에 여러 변경사항이 Merge되면  
+각 Repository에는 여러 개의 Main Commit SHA 기준 배포 산출물이 생성될 수 있다.
+
+이때 배포 대상을 정하는 방식은 다음 두 가지로 볼 수 있다.
+
+| 방식 | 특징 |
+|---|---|
+| **최신 Main 자동 선택** | 항상 가장 최근 Main Commit의 산출물을 배포 |
+| **Main Commit SHA 직접 선택** | 실제 배포 시점에 사람이 필요한 SHA를 선택하여 배포 |
+
+현재 V1에서는 일반 변경사항을 새벽 시간대에 모아서 배포하며,  
+여러 구성요소가 하나의 기능 변경에 함께 포함되는 경우에는  
+**각 구성요소의 배포 조합을 확인해야 할 수 있다.**
+
+따라서 항상 최신 Main Commit을 자동으로 선택하기보다,  
+**실제 배포 시점에 사람이 Main Commit SHA를 선택하는 방식으로 운영한다.**
+
+여러 구성요소를 하나의 배포 묶음으로 처리하는 경우에는  
+각 구성요소에 필요한 **Main Commit SHA를 함께 선택한다.**
+
+> **결정**
+>
+> V1에서는 CI에서 생성된 **Main Commit SHA 기준 산출물을 배포 대상으로 사용한다.**
+>
+> 실제 배포 시점에는 사람이 배포할 Main Commit SHA를 선택하며,  
+> 여러 구성요소를 함께 배포하는 경우에는 각 구성요소의 SHA를 함께 지정한다.
+
+---
+
+## 3. 운영 환경 반영 방식
+
+앞에서는 실제 운영에 반영할 구성요소와  
+각 구성요소의 Main Commit SHA를 사람이 선택하는 방식으로 배포 대상을 정하기로 하였다.
+
+이제부터는 선택한 배포 산출물을  
+**각 구성요소의 운영 구조에 맞게 실제 운영 환경에 어떻게 반영할지 결정한다.**
+
+현재 구성요소별 운영 구조는 다음과 같다.
+
+| 구성요소 | 배포 산출물 | 운영 환경 |
+|---|---|---|
+| **Frontend** | Main Commit SHA 기준 GitHub Actions Artifact | S3 |
+| **Backend** | Main Commit SHA Tag Docker Image | EC2 + Docker Compose |
+| **AI** | Main Commit SHA Tag Docker Image | EC2 + Docker Compose |
+| **Cloud** | Docker Compose / Nginx 설정 | EC2 |
+
+따라서 모든 구성요소를 동일한 방식으로 배포하기보다,  
+**각 구성요소의 배포 산출물과 운영 환경에 맞는 반영 방식을 사용한다.**
+
+---
+
+### 선택한 배포 산출물을 운영 환경에 어떻게 반영할까?
+
+Frontend는 정적 Build 결과물을 S3에 반영하고,  
+Backend와 AI는 ECR에 저장된 Docker Image를 EC2의 Docker Compose에 반영한다.
+
+Cloud Repo에서는 Docker Compose와 Nginx 설정 자체를 관리하므로,  
+해당 설정 변경사항을 EC2 운영 환경에 반영해야 한다.
+
+이를 기준으로 구성요소별 배포 경로를 다음과 같이 정리할 수 있다.
+
+```mermaid
+flowchart LR
+
+    FE["Frontend<br/>SHA Artifact"]
+    BE["Backend<br/>SHA Image"]
+    AI["AI<br/>SHA Image"]
+    CL["Cloud<br/>운영 설정"]
+
+    FE --> S3["Production S3"]
+
+    BE --> ECR1["Amazon ECR"]
+    ECR1 --> COMPOSE1["Docker Compose"]
+    COMPOSE1 --> EC2A["EC2 Backend Container"]
+
+    AI --> ECR2["Amazon ECR"]
+    ECR2 --> COMPOSE2["Docker Compose"]
+    COMPOSE2 --> EC2B["EC2 AI Container"]
+
+    CL --> EC2C["EC2<br/>Docker Compose / Nginx 설정"]
+```
+
+> **현재 배포 경로**
+>
+> - **Frontend**  
+>   → 선택한 Main Commit SHA의 Artifact를 Production S3에 반영한다.
+>
+> - **Backend**  
+>   → 선택한 Main Commit SHA Image를 ECR에서 가져와 Docker Compose를 통해 EC2에 반영한다.
+>
+> - **AI**  
+>   → 선택한 Main Commit SHA Image를 ECR에서 가져와 Docker Compose를 통해 EC2에 반영한다.
+>
+> - **Cloud**  
+>   → 검증된 Docker Compose와 Nginx 설정을 EC2 운영 환경에 반영한다.
+
+---
+
+### 이 배포 작업을 어디에서 실행할까?
+
+앞에서는 Frontend, Backend, AI, Cloud의 배포 산출물이  
+각각 어떤 경로로 운영 환경에 반영되는지 정리하였다.
+
+이제 실제 배포 Workflow를  
+**어느 Repository에서 실행하고 관리할지 결정해야 한다.**
+
+현재 가능한 방식은 크게 세 가지이다.
+
+---
+
+#### 1. 각 Application Repo에서 직접 배포
+
+각 Repository가 자신의 배포 산출물을 직접 운영 환경에 반영하는 방식이다.
+
+- Frontend Repo → S3
+- Backend Repo → EC2
+- AI Repo → EC2
+
+**장점**
+- 각 Application이 자신의 배포까지 독립적으로 관리 가능
+
+**현재 V1에서의 문제**
+- Backend와 AI는 동일한 EC2와 Docker Compose를 사용
+- Production EC2 접근 Workflow와 AWS 권한이 여러 Repo로 분산됨
+- 여러 구성요소를 함께 배포할 때 조합과 순서 관리가 필요함
+
+<details>
+<summary><strong>상세 판단</strong></summary>
+
+현재 Backend와 AI는 Cloud Repo가 관리하는 하나의 Docker Compose 안에서 함께 실행된다.
+
+따라서 Backend와 AI Repo가 각각 직접 EC2 배포를 수행하면  
+여러 Repository가 동일한 운영 EC2와 Docker Compose 상태를 변경하게 된다.
+
+현재 V1에서는 운영 구조를 단순하게 유지하는 것이 중요하므로  
+배포 책임을 여러 Repository에 분산하는 방식은 적합하지 않다고 판단하였다.
+
+</details>
+
+---
+
+#### 2. 모든 배포를 Cloud Repo에서 관리
+
+Frontend / Backend / AI Repo에서는  
+CI를 통해 배포 가능한 산출물까지만 생성하고,
+
+실제 운영 배포는 모두 Cloud Repo에서 수행하는 방식이다.
+
+**장점**
+- Production 배포 Workflow와 AWS 권한을 한 곳에 집중 가능
+- 여러 구성요소의 배포 조합을 한 곳에서 관리 가능
+
+**현재 V1에서의 문제**
+- Frontend는 EC2나 Docker Compose와 관계없이 S3에 배포됨
+- 단순한 Frontend 배포까지 Cloud Repo에 종속됨
+
+<details>
+<summary><strong>상세 판단</strong></summary>
+
+Backend / AI는 Cloud Repo에서 관리하는 Docker Compose를 통해 실행되므로  
+Cloud Repo에서 배포하는 것이 자연스럽다.
+
+반면 Frontend는 Main Commit SHA 기준 Artifact를  
+Production S3에 반영하는 독립적인 구조이다.
+
+따라서 Frontend까지 반드시 Cloud Repo에서 배포해야 할  
+기술적인 필요성은 크지 않다.
+
+</details>
+
+---
+
+#### 3. 구성요소 특성에 따라 배포 책임 분리
+
+각 구성요소의 실제 운영 구조에 따라  
+배포 Workflow의 위치를 나누는 방식이다.
+
+| 구성요소 | 배포 위치 |
+|---|---|
+| **Frontend** | Frontend Repo |
+| **Backend** | Cloud Repo |
+| **AI** | Cloud Repo |
+| **Cloud** | Cloud Repo |
+
+Frontend는 자신의 Artifact를 Production S3에 직접 반영하고,
+
+Backend / AI / Cloud는 동일한 EC2와 Docker Compose 운영 구조를 사용하므로  
+Cloud Repo에서 배포를 관리한다.
+
+**현재 V1에서는 이 방식이 가장 적합하다.**
+
+---
+
+> **결정**
+>
+> V1에서는 **구성요소의 운영 방식에 따라 CD Workflow의 실행 위치를 분리한다.**
+>
+> - Frontend → **Frontend Repo에서 Production S3 배포**
+> - Backend / AI → **Cloud Repo에서 Docker Compose를 통해 EC2 배포**
+> - Cloud → **Cloud Repo에서 운영 설정을 EC2에 반영**
+>
+> 이를 통해 Frontend의 독립적인 배포 구조는 유지하면서,  
+> 동일한 EC2와 Docker Compose를 사용하는 Backend / AI / Cloud의 운영 배포는 한 곳에서 관리한다.
