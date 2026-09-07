@@ -190,36 +190,47 @@ Backend는 단순 건수·유형별 집계와 관련 해결 이력 선별을 담
 ### 3. 서비스 전체 구조에서의 역할과 연동 관계
 
 ```mermaid
-flowchart TB
-  FE[Frontend\n입주민 대화 · 관리자 AI 인사이트]
-  BE[Service Backend\n인증 · 대화 이력 · 민원/해결 이력 · Snapshot 저장]
-  RDB[(Service RDB\n민원 · 사진 메타데이터 · 상태 · 해결 이력)]
-  VDB[(Knowledge VDB\n건물 규정 · 공지 · 시설 안내)]
-  AI[AI FastAPI\nPOST /api/v3/ai/converse]
-  RAG[질의 처리\n건물 사실 조회 · 문서 RAG]
-  CA[민원 처리\n대화 상태 · 사진 분석 · 민원 초안]
-  SCHED[Scheduler\n매일 12:00 KST]
-  PERIOD[Backend\n최근 7일·직전 7일 데이터 구성\n해결 이력 조회]
-  INSIGHT[AI FastAPI\nPOST /api/v3/ai/insights/generate]
-  SNAP[(Insight Snapshot\nGENERATING · READY · EMPTY · FAILED)]
+flowchart LR
+  FE[Frontend<br/>입주민 대화 · 관리자 인사이트]
+  BE[Service Backend<br/>인증 · 대화 상태 · 민원·해결 이력 · Snapshot]
+  RDB[(Service RDB<br/>민원 · 사진 메타데이터 · 해결 이력)]
+  VDB[(Knowledge VDB<br/>건물 규정 · 공지 · 시설 안내)]
+  SCH[Scheduler<br/>매일 00:00 KST]
+  PERIOD[Insight Batch Worker<br/>최근 7일·직전 7일 구성<br/>관련 해결 이력 조회]
+  SNAP[(Insight Snapshot<br/>GENERATING · READY · EMPTY · FAILED)]
 
-  FE --> BE
-  BE -->|대화 한 턴| AI
-  AI --> RAG
-  AI --> CA
-  RAG -->|문서 검색| VDB
-  AI -->|route · next_state · draft_patch · citations| BE
+  subgraph AI["AI Service (FastAPI)<br/>초기에는 하나의 배포 단위"]
+    CONVERSE["POST /api/v3/ai/converse<br/>실시간 대화 API"]
+    AGENT[AI Agent<br/>route · workflow · response]
+    CI[Complaint Intelligence<br/>텍스트·사진 분석]
+    KR[Knowledge Retrieval<br/>문서 검색·근거 반환]
+
+    INSIGHT_API["POST /api/v3/ai/insights/generate<br/>정기 인사이트 API"]
+    IA[Insight Analyzer<br/>공통 이슈 후보 생성]
+
+    CONVERSE --> AGENT
+    AGENT -->|함수 호출| CI
+    AGENT -->|함수 호출| KR
+    INSIGHT_API --> IA
+  end
+
+  FE -->|대화·대시보드 요청| BE
+
+  BE -->|POST /api/v3/ai/converse| CONVERSE
+  KR -->|건물 문서 검색| VDB
+  AGENT -->|ConverseResponse<br/>route · next_state · draft_patch · citations| BE
   BE -->|사용자 접수 확인 후 저장| RDB
 
-  SCHED --> PERIOD
-  RDB --> PERIOD
-  PERIOD -->|분석할 변화가 있을 때만| INSIGHT
-  PERIOD -->|호출 전 생성| SNAP
-  INSIGHT -->|인사이트 후보| PERIOD
-  PERIOD -->|검증 후 READY/EMPTY/FAILED 저장| SNAP
-  SNAP -->|최신 성공 Snapshot 조회| BE
+  SCH -->|인사이트 배치 시작| BE
+  RDB -->|민원·해결 이력| PERIOD
+  BE -->|분석 기간 구성| PERIOD
+  PERIOD -->|변화가 있을 때만<br/>POST /api/v3/ai/insights/generate| INSIGHT_API
+  IA -->|InsightGenerationResponse<br/>공통 이슈 후보| PERIOD
+  PERIOD -->|검증 후 저장| SNAP
+  SNAP -->|최신 성공 결과 조회| BE
   BE --> FE
 ```
+
 
 #### 정기 인사이트와 Snapshot 흐름
 
