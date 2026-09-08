@@ -185,10 +185,7 @@ Frontend나 AI까지 함께 배포할 필요가 없다.
 현재 규모에서는 여러 Repository에 걸친 변경사항이 발생하더라도  
 개발 과정에서 **어떤 구성요소가 함께 변경되었는지 팀 내에서 직접 공유하고 확인할 수 있는 수준**이다.
 
-오히려 여러 구성요소를 묶어 버저닝 하는것이 시간적으로 낭비일 수 있겠다는 판단이다.
-
-따라서 초기 V1에서는  
-여러 Repository의 변경 관계를 별도의 시멘틱 버저닝을 적용하지 않는다.
+현재 팀 규모에서는 여러 Repository에 걸친 변경 관계를 팀 내 소통으로 확인할 수 있으므로, 별도의 통합 버전 관리 구조를 추가하지 않는다.
 
 대신 다음과 같은 방식으로 처리한다.
 
@@ -198,7 +195,7 @@ flowchart LR
     A["여러 Repository에 걸친 변경 발생"]
     B["팀 내에서 함께 배포할 구성요소 확인"]
     C["각 구성요소의 Main Commit SHA 선택"]
-    D["하나의 배포 묶음으로 운영 환경에 반영"]
+    D["각 Repository의 CD 워크플로우를 각각 실행"]
 
     A --> B --> C --> D
 ```
@@ -214,8 +211,8 @@ flowchart LR
 > 여러 구성요소가 하나의 기능 변경에 함께 포함된 경우에는  
 > 현재 소규모 팀의 직접적인 소통을 통해 함께 배포해야 할 대상을 확인한다.
 >
-> 이후 필요한 구성요소의 Main Commit SHA를 함께 선택하여  
-> 하나의 배포 묶음으로 운영 환경에 반영한다.
+> 이후 함께 배포해야 하는 구성요소의 Main Commit SHA를 확인하고,
+> 각 Repository의 CD Workflow를 각각 실행하여 운영 환경에 반영한다.
 
 ---
 
@@ -248,15 +245,13 @@ Main Branch에 여러 변경사항이 Merge되면
 따라서 항상 최신 Main Commit을 자동으로 선택하기보다,  
 **실제 배포 시점에 사람이 Main Commit SHA를 선택하는 방식으로 운영한다.**
 
-여러 구성요소를 하나의 배포 묶음으로 처리하는 경우에는  
-각 구성요소에 필요한 **Main Commit SHA를 함께 선택한다.**
-
 > **결정**
 >
 > V1에서는 CI에서 생성된 **Main Commit SHA 기준 산출물을 배포 대상으로 사용한다.**
 >
 > 실제 배포 시점에는 사람이 배포할 Main Commit SHA를 선택하며,  
-> 여러 구성요소를 함께 배포하는 경우에는 각 구성요소의 SHA를 함께 지정한다.
+> 여러 구성요소를 함께 배포해야 하는 경우에는
+> 각 Repository에서 사용할 Main Commit SHA를 미리 확인한 뒤 해당 CD Workflow를 각각 실행한다.
 
 ---
 
@@ -674,11 +669,11 @@ Parameter Store의 **Standard String Parameter**로 관리한다.
 
 ### Cloud Repo는 예외로 처리
 
-> Cloud Repo는 별도의 배포 산출물이 없기 때문에  
-> Frontend / Backend / AI와 동일하게 `current-sha`를 Parameter Store에 저장하지 않는다.
+> Cloud Repo는 Frontend / Backend / AI와 달리  
+> 별도의 `current-sha`를 Parameter Store에서 관리하지 않는다.
 >
-> `docker-compose.yml`과 Nginx 설정은 Git 이력으로 관리하고,  
-> 문제 발생 시 **직전 정상 Commit을 기준으로 복구한다.**
+> `docker-compose.yml`과 Nginx 설정은 Git 이력으로 관리하며,  
+> 문제 발생 시 **직전 정상 배포에 사용했던 Git Commit을 확인하여 수동으로 다시 반영한다.**
 
 ---
 
@@ -787,3 +782,100 @@ SSM Run Command, ECR Image Pull, Parameter Store 조회·갱신 등
 >
 > 사람에게 Production 권한을 직접 넓히기보다,  
 > **GitHub Actions IAM Role과 EC2 IAM Role을 통해 배포 권한을 분리하여 관리한다.**
+
+---
+
+## 8. 최종 CD Pipeline
+
+지금까지 결정한 배포 대상 선택, 운영 환경 반영 방식,  
+AWS 접근 방식, 배포 성공 확인, Rollback, 권한 구성을  
+하나의 흐름으로 정리하면 다음과 같다.
+
+```mermaid
+flowchart TB
+
+    FECI["Frontend CI 완료<br/>Main Commit SHA Artifact 저장"]
+    BECI["Backend CI 완료<br/>SHA Image ECR 저장"]
+    AICI["AI CI 완료<br/>SHA Image ECR 저장"]
+    CLCI["Cloud CI 완료<br/>Compose / Nginx 설정 검증"]
+
+    FECI --> FESELECT["배포할 Frontend SHA 선택"]
+    BECI --> BESELECT["배포할 Backend SHA 선택"]
+    AICI --> AISELECT["배포할 AI SHA 선택"]
+    CLCI --> CLSELECT["배포할 Cloud 변경 선택"]
+
+    FESELECT --> FECD["Frontend Repo<br/>CD Workflow 실행"]
+    BESELECT --> BECD["Backend Repo<br/>CD Workflow 실행"]
+    AISELECT --> AICD["AI Repo<br/>CD Workflow 실행"]
+    CLSELECT --> CLCD["Cloud Repo<br/>CD Workflow 실행"]
+
+    FECD --> FEAWS["OIDC + IAM Role"]
+    BECD --> BEAWS["OIDC + IAM Role"]
+    AICD --> AIAWS["OIDC + IAM Role"]
+    CLCD --> CLAWS["OIDC + IAM Role"]
+
+    FEAWS --> FEPREV["Parameter Store<br/>현재 정상 SHA 조회"]
+    BEAWS --> BEPREV["Parameter Store<br/>현재 정상 SHA 조회"]
+    AIAWS --> AIPREV["Parameter Store<br/>현재 정상 SHA 조회"]
+
+    FEPREV --> FEDEPLOY["선택한 Artifact<br/>Production S3 반영"]
+
+    BEPREV --> BESSM["SSM을 통해 EC2 배포 실행"]
+    BESSM --> BEDEPLOY["Backend Image Tag 변경<br/>공통 Docker Compose 실행"]
+
+    AIPREV --> AISSM["SSM을 통해 EC2 배포 실행"]
+    AISSM --> AIDEPLOY["AI Image Tag 변경<br/>공통 Docker Compose 실행"]
+
+    CLAWS --> CLSSM["SSM을 통해 EC2 설정 반영"]
+    CLSSM --> CLDEPLOY["Docker Compose / Nginx 설정 반영"]
+
+    FEDEPLOY --> FECHECK["Production URL 확인"]
+    BEDEPLOY --> BECHECK["외부 Domain Health Check"]
+    AIDEPLOY --> AICHECK["AI / Embedding Health Check"]
+    CLDEPLOY --> CLCHECK["운영 설정 정상 반영 확인"]
+
+    FECHECK --> FEOK{"정상?"}
+    BECHECK --> BEOK{"정상?"}
+    AICHECK --> AIOK{"정상?"}
+    CLCHECK --> CLOK{"정상?"}
+
+    FEOK -- Yes --> FEUPDATE["current-sha 갱신"]
+    BEOK -- Yes --> BEUPDATE["current-sha 갱신"]
+    AIOK -- Yes --> AIUPDATE["current-sha 갱신"]
+    CLOK -- Yes --> CLSUCCESS["배포 완료"]
+
+    FEOK -- No --> FEROLLBACK["기존 정상 SHA Artifact로 Rollback"]
+    BEOK -- No --> BEROLLBACK["기존 정상 SHA Image로 Rollback"]
+    AIOK -- No --> AIROLLBACK["기존 정상 SHA Image로 Rollback"]
+    CLOK -- No --> CLROLLBACK["직전 정상 Git Commit 기준 설정 복구"]
+
+    FEUPDATE --> FESUCCESS["배포 완료"]
+    BEUPDATE --> BESUCCESS["배포 완료"]
+    AIUPDATE --> AISUCCESS["배포 완료"]
+```
+
+### Repository별 최종 CD 흐름
+
+| Repository | 배포 대상 | 운영 반영 | 성공 확인 | 실패 시 |
+|---|---|---|---|---|
+| **Frontend** | Main Commit SHA Artifact | Production S3 | Production URL 확인 | 기존 정상 SHA Artifact 재배포 |
+| **Backend** | Main Commit SHA Image | ECR → EC2 Docker Compose | 외부 Domain Health Check | 기존 정상 SHA Image로 Rollback |
+| **AI** | Main Commit SHA Image | ECR → EC2 Docker Compose | AI / Embedding Health Check | 기존 정상 SHA Image로 Rollback |
+| **Cloud** | 검증된 Main Commit 설정 | Docker Compose / Nginx → EC2 | 변경된 구성요소의 기존 Health Check를 통해 확인 | 직전 정상 Git Commit 기준 복구 |
+
+---
+
+### V1 CD 핵심 기준
+
+- **Continuous Delivery** 방식 사용
+- 일반 배포는 새벽, 긴급 배포는 필요 시 즉시
+- 각 Repository가 자신의 배포를 직접 수행
+- 배포 대상은 **Main Commit SHA** 기준으로 선택
+- 배포 후 최소 수준의 Health Check 수행
+- 성공 시 `current-sha` 갱신
+- 실패 시 직전 정상 SHA로 Rollback
+- 별도의 Semantic Versioning은 사용하지 않음
+
+결과적으로 V1에서는  
+**빠른 변경과 피드백 반영을 유지하면서, 특정 담당자에게 배포가 종속되지 않고  
+필요한 경우 빠르게 이전 정상 상태로 복구할 수 있는 단순한 구조**로 설계한다.
