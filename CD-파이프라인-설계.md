@@ -110,7 +110,7 @@ Backend와 AI를 기준으로 보면 다음과 같은 과정이 반복된다.
 > **클라우드 담당자 1명에게 운영 배포가 종속되는 문제를 줄이면서, 다른 팀원에게 운영 서버에 직접 접근 권한을 넓히지 않기 위해서이다.**
 >
 > 반복되는 배포 절차를 자동화하여  
-> 운영 서버 직접 접근을 최소화하고, 긴급 상황에서도 배포 가능한 Version을 빠르게 반영할 수 있도록 한다.
+> 운영 서버 직접 접근을 최소화하고, 긴급 상황에서도 CI에서 검증된 배포 산출물을 빠르게 반영할 수 있도록 한다.
 
 ---
 
@@ -185,7 +185,7 @@ Frontend나 AI까지 함께 배포할 필요가 없다.
 현재 규모에서는 여러 Repository에 걸친 변경사항이 발생하더라도  
 개발 과정에서 **어떤 구성요소가 함께 변경되었는지 팀 내에서 직접 공유하고 확인할 수 있는 수준**이다.
 
-현재 팀 규모에서는 여러 Repository에 걸친 변경 관계를 팀 내 소통으로 확인할 수 있으므로, 별도의 통합 버전 관리 구조를 추가하지 않는다.
+현재 팀 규모에서는 여러 Repository에 걸친 변경 관계를 팀 내 소통으로 확인할 수 있으므로, 별도의 통합 Release 관리 구조를 추가하지 않는다.
 
 대신 다음과 같은 방식으로 처리한다.
 
@@ -202,7 +202,7 @@ flowchart LR
 
 즉, 현재 V1에서는  
 **팀 내 소통을 통해 함께 배포해야 하는 구성요소를 확인하고,  
-필요한 구성요소를 하나의 배포 묶음으로 처리한다.**
+각 Repository에서 필요한 CD Workflow를 각각 실행한다.**
 
 > **결정**
 >
@@ -652,7 +652,7 @@ Rollback을 수행하려면
 별도의 `previous-sha`를 계속 관리하지 않고,  
 **현재 운영 중인 마지막 정상 SHA 하나만 저장한다.**
 
-예를 들어 Backend가 현재 정상적으로 `aaa111` Version으로 운영 중이라면 다음과 같다.
+예를 들어 Backend가 현재 정상적으로 `aaa111` SHA로 운영 중이라면 다음과 같다.
 
 ```text
 /prod/backend/current-sha = aaa111
@@ -719,7 +719,7 @@ current-sha = ccc333
 
 으로 덮어쓴다.
 
-즉, **새로운 SHA가 다음 Rollback의 기준이 되는 현재 정상 Version**이 된다.
+즉, **새로운 SHA가 다음 Rollback의 기준이 되는 현재 정상 SHA**가 된다.
 
 
 #### 배포 실패
@@ -832,7 +832,7 @@ flowchart TB
     FEDEPLOY --> FECHECK["Production URL 확인"]
     BEDEPLOY --> BECHECK["외부 Domain Health Check"]
     AIDEPLOY --> AICHECK["AI / Embedding Health Check"]
-    CLDEPLOY --> CLCHECK["운영 설정 정상 반영 확인"]
+    CLDEPLOY --> CLCHECK["변경 영향 대상<br/>기존 Health Check 확인"]
 
     FECHECK --> FEOK{"정상?"}
     BECHECK --> BEOK{"정상?"}
@@ -847,7 +847,9 @@ flowchart TB
     FEOK -- No --> FEROLLBACK["기존 정상 SHA Artifact로 Rollback"]
     BEOK -- No --> BEROLLBACK["기존 정상 SHA Image로 Rollback"]
     AIOK -- No --> AIROLLBACK["기존 정상 SHA Image로 Rollback"]
-    CLOK -- No --> CLROLLBACK["직전 정상 Git Commit 기준 설정 복구"]
+
+    CLOK -- No --> CLROLLBACK1["직전 정상 배포 Commit 확인"]
+    CLROLLBACK1 --> CLROLLBACK2["해당 설정 수동 재배포"]
 
     FEUPDATE --> FESUCCESS["배포 완료"]
     BEUPDATE --> BESUCCESS["배포 완료"]
@@ -861,7 +863,7 @@ flowchart TB
 | **Frontend** | Main Commit SHA Artifact | Production S3 | Production URL 확인 | 기존 정상 SHA Artifact 재배포 |
 | **Backend** | Main Commit SHA Image | ECR → EC2 Docker Compose | 외부 Domain Health Check | 기존 정상 SHA Image로 Rollback |
 | **AI** | Main Commit SHA Image | ECR → EC2 Docker Compose | AI / Embedding Health Check | 기존 정상 SHA Image로 Rollback |
-| **Cloud** | 검증된 Main Commit 설정 | Docker Compose / Nginx → EC2 | 변경된 구성요소의 기존 Health Check를 통해 확인 | 직전 정상 Git Commit 기준 복구 |
+| **Cloud** | 검증된 Main Commit 설정 | Docker Compose / Nginx → EC2 | 변경 영향 대상의 기존 Health Check를 통해 확인 | 직전 정상 Git Commit 기준 복구 |
 
 ---
 
@@ -873,7 +875,7 @@ flowchart TB
 - 배포 대상은 **Main Commit SHA** 기준으로 선택
 - 배포 후 최소 수준의 Health Check 수행
 - 성공 시 `current-sha` 갱신
-- 실패 시 직전 정상 SHA로 Rollback
+- 실패 시 Frontend / Backend / AI는 직전 정상 SHA로 Rollback하고, Cloud는 직전 정상 배포 Commit 기준으로 수동 복구
 - 별도의 Semantic Versioning은 사용하지 않음
 
 결과적으로 V1에서는  
