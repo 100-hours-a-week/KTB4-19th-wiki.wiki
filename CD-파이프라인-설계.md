@@ -433,40 +433,27 @@ Frontend / Backend / AI / Cloud에는 각각 배포 Workflow가 필요하다.
 
 ## 4. 운영 환경 접근 방식
 
-앞에서는 각 Repository가 자신의 배포를 직접 수행하고,  
-구성요소별 운영 반영 경로까지 결정하였다.
-
-이제 GitHub Actions Workflow가  
-**실제 AWS 운영 환경에 어떤 방식으로 접근하여 배포를 수행할지 결정한다.**
-
-### GitHub Actions는 AWS에 어떻게 접근할까?
-
-배포 과정에서는 다음 AWS Resource에 접근해야 한다.
-
-- Frontend → Production S3
-- Backend / AI → ECR 및 EC2
-- Cloud → EC2
-
-이때 개발자가 AWS Console이나 Production EC2에 직접 접근하여 배포하지 않고,  
-**GitHub Actions가 필요한 AWS 권한을 사용하여 배포하도록 구성한다.**
-
-GitHub Actions의 AWS 인증 방식으로는  
-장기 Access Key를 저장하는 방식과 OIDC + IAM Role을 사용하는 방식을 고려할 수 있다.
-
-앞선 CI 설계에서도 AWS 접근 방식으로  
+앞선 CI 설계에서 GitHub Actions의 AWS 접근 방식은  
 **OIDC + IAM Role을 사용하기로 결정하였다.**
 
-CD에서도 동일한 인증 구조를 사용하여  
-장기 Access Key를 별도로 저장하지 않고,  
-각 Repository의 Workflow에 필요한 배포 권한만 최소한으로 부여한다.
+따라서 CD에서도 동일한 인증 구조를 그대로 사용한다.
+
+각 Repository의 GitHub Actions가 배포에 필요한 AWS 권한만 사용하여  
+운영 환경에 변경사항을 반영하며, 개발자가 Production EC2에 직접 접근하여 배포하지 않는다.
+
+또한 Backend / AI 배포 시 EC2가 ECR의 Docker Image를 가져와야 하므로,  
+**EC2 IAM Role에는 ECR Pull에 필요한 최소 권한을 부여한다.**
+
+현재 팀은 6명의 소규모 팀이므로  
+별도의 복잡한 배포 승인 절차를 추가하기보다,  
+**배포 시점과 영향 범위는 팀 내 소통을 통해 확인한다.**
 
 > **결정**
 >
-> CD에서도 GitHub Actions의 AWS 접근은  
-> **OIDC + IAM Role 방식으로 통일한다.**
->
-> 개발자가 운영 환경에 직접 접근하여 배포하지 않고,  
-> 각 Repository의 Workflow가 필요한 권한만 사용하여 배포한다.
+> - GitHub Actions → **OIDC + IAM Role**
+> - EC2 → **ECR Pull 최소 권한**
+> - 개발자의 Production EC2 직접 접근은 최소화
+> - 별도의 복잡한 승인 절차 없이 팀 내 소통을 통해 배포를 관리
 
 ---
 
@@ -760,3 +747,43 @@ Parameter Store의 `current-sha`는 아직 기존 정상 SHA인 `aaa111`을 유�
 >
 > 배포에 실패한 경우에는 기존 정상 SHA를 이용하여  
 > **직전 정상 상태로 Rollback한다.**
+
+---
+
+## 7. 배포 권한 구성 정리
+
+앞에서는 CD Workflow가 운영 환경에 접근하는 방식과,  
+Frontend / Backend / AI / Cloud가 각각 어떤 AWS Resource를 사용하는지 결정하였다.
+
+또한 배포와 Rollback 과정에서  
+SSM Run Command, ECR Image Pull, Parameter Store 조회·갱신 등  
+여러 AWS 권한이 각각 필요하다는 점도 확인하였다.
+
+따라서 지금까지 결정한 내용을 기준으로  
+**각 주체가 실제로 어떤 권한을 가져야 하는지 한 번에 정리한다.**
+
+배포 과정에서는 각 주체가 필요한 AWS Resource에만 접근할 수 있도록  
+**최소 권한 원칙**으로 IAM Role을 구성한다.
+
+| 주체 | 필요한 권한 | 사용 목적 |
+|---|---|---|
+| **Frontend GitHub Actions** | S3 Upload / Sync<br/>Parameter Store Read / Write | Frontend Artifact 배포<br/>현재 정상 Frontend SHA 조회·갱신 |
+| **Backend GitHub Actions** | SSM Run Command<br/>Parameter Store Read / Write | EC2에서 Backend 배포 실행<br/>현재 정상 Backend SHA 조회·갱신 |
+| **AI GitHub Actions** | SSM Run Command<br/>Parameter Store Read / Write | EC2에서 AI 배포 실행<br/>현재 정상 AI SHA 조회·갱신 |
+| **Cloud GitHub Actions** | SSM Run Command | Docker Compose / Nginx 설정을 EC2에 반영 |
+| **EC2 IAM Role** | ECR Pull<br/>Parameter Store Read<br/>SSM Managed Instance | Backend / AI Image Pull<br/>Application Secret 조회<br/>SSM을 통한 EC2 관리 |
+
+### 권한 구성 기준
+
+- GitHub Actions는 **OIDC + Repository별 IAM Role**을 사용한다.
+- 각 Workflow에는 자신의 배포에 필요한 권한만 부여한다.
+- ECR Image Pull과 Application Secret 조회는 **EC2 IAM Role**이 담당한다.
+- 개발자 개인에게 Production AWS / EC2 직접 접근 권한을 배포 목적으로 확대하지 않는다.
+
+> **결정**
+>
+> V1에서는 GitHub Actions와 EC2에  
+> **각자의 역할에 필요한 AWS 권한만 최소한으로 부여한다.**
+>
+> 사람에게 Production 권한을 직접 넓히기보다,  
+> **GitHub Actions IAM Role과 EC2 IAM Role을 통해 배포 권한을 분리하여 관리한다.**
