@@ -443,6 +443,9 @@ Frontend / Backend / AI / Cloud에는 각각 배포 Workflow가 필요하다.
 별도의 복잡한 배포 승인 절차를 추가하기보다,  
 **배포 시점과 영향 범위는 팀 내 소통을 통해 확인한다.**
 
+Backend / AI / Cloud의 EC2 작업은  
+**SSM Run Command를 통해 실행하여 Production EC2에 직접 접근하지 않도록 한다.**
+
 > **결정**
 >
 > - GitHub Actions → **OIDC + IAM Role**
@@ -737,7 +740,7 @@ Parameter Store의 `current-sha`는 아직 기존 정상 SHA인 `aaa111`을 유�
 > V1에서는 현재 운영 중인 정상 SHA를  
 > **SSM Parameter Store의 Standard String Parameter로 관리한다.**
 >
-> Parameter Store에는 구성요소별 **현재 정상 SHA 하나만 저장**하고,  
+> Parameter Store에는 Frontend / Backend / AI별 현재 정상 SHA 하나만 저장하고,
 > 새 배포가 성공한 경우에만 해당 값을 새로운 SHA로 갱신한다.
 >
 > 배포에 실패한 경우에는 기존 정상 SHA를 이용하여  
