@@ -462,6 +462,7 @@ CD 단계에서 확인해야 하는 핵심은
 | **Frontend** | 실제 Production URL에 정상 접근 가능한지 확인 |
 | **Backend** | 외부 API Domain을 통한 Health Check 정상 응답 확인 |
 | **AI / Embedding** | Health Check 정상 응답 확인 |
+| **Cloud** | Backend와 AI의 기존 Health Check를 수행하여 설정 변경 영향 확인 |
 | **외부 생성형 AI API** | 배포 성공 조건에서는 제외 |
 
 Backend Health Check를 실제 외부 Domain을 통해 수행하면  
@@ -501,6 +502,7 @@ V1에서는 배포 검증 자체가 빠른 변경과 피드백 반영을 방해�
 > - Frontend → Production URL 확인
 > - Backend → 외부 Domain Health Check
 > - AI / Embedding → Health Check
+> - Cloud → Backend / AI 기존 Health Check 확인
 >
 > Nginx는 Backend Health Check 과정에서 함께 확인하고,  
 > 외부 생성형 AI API와 별도 Smoke Check는 초기 범위에서 제외한다.
@@ -630,26 +632,17 @@ Rollback을 수행하려면
 
 예를 들어 Backend가 현재 정상적으로 `aaa111` SHA로 운영 중이라면 다음과 같다.
 
-```text
-/prod/backend/current-sha = aaa111
-```
-
-AI도 동일하게 관리할 수 있다.
+각 Repository의 현재 정상 SHA는 다음과 같이 관리한다.
 
 ```text
-/prod/ai/current-sha = bbb222
+/prod/frontend/current-sha = aaa111
+/prod/backend/current-sha  = bbb222
+/prod/ai/current-sha       = ccc333
+/prod/cloud/current-sha    = ddd444
 ```
 
 Rollback용 SHA는 민감 정보가 아니므로  
 Parameter Store의 **Standard String Parameter**로 관리한다.
-
-### Cloud Repo는 예외로 처리
-
-> Cloud Repo는 Frontend / Backend / AI와 달리  
-> 별도의 `current-sha`를 Parameter Store에서 관리하지 않는다.
->
-> `docker-compose.yml`과 Nginx 설정은 Git 이력으로 관리하며,  
-> 문제 발생 시 **직전 정상 배포에 사용했던 Git Commit을 확인하여 수동으로 다시 반영한다.**
 
 ---
 
@@ -713,11 +706,12 @@ Parameter Store의 `current-sha`는 아직 기존 정상 SHA인 `aaa111`을 유�
 > V1에서는 현재 운영 중인 정상 SHA를  
 > **SSM Parameter Store의 Standard String Parameter로 관리한다.**
 >
-> Parameter Store에는 Frontend / Backend / AI별 현재 정상 SHA 하나만 저장하고,
+> Parameter Store에는 Frontend / Backend / AI / Cloud별  
+> **현재 정상 SHA 하나만 저장**하고,
 > 새 배포가 성공한 경우에만 해당 값을 새로운 SHA로 갱신한다.
 >
 > 배포에 실패한 경우에는 기존 정상 SHA를 이용하여  
-> **직전 정상 상태로 Rollback한다.**
+> **직전 정상 상태로 자동 Rollback한다.**
 
 ---
 
@@ -741,7 +735,7 @@ SSM Run Command, ECR Image Pull, Parameter Store 조회·갱신 등
 | **Frontend GitHub Actions** | S3 Upload / Sync<br/>Parameter Store Read / Write | Frontend Artifact 배포<br/>현재 정상 Frontend SHA 조회·갱신 |
 | **Backend GitHub Actions** | SSM Run Command<br/>Parameter Store Read / Write | EC2에서 Backend 배포 실행<br/>현재 정상 Backend SHA 조회·갱신 |
 | **AI GitHub Actions** | SSM Run Command<br/>Parameter Store Read / Write | EC2에서 AI 배포 실행<br/>현재 정상 AI SHA 조회·갱신 |
-| **Cloud GitHub Actions** | SSM Run Command | Docker Compose / Nginx 설정을 EC2에 반영 |
+| **Cloud GitHub Actions** | SSM Run Command<br/>Parameter Store Read / Write | Docker Compose / Nginx 설정을 EC2에 반영<br/>현재 정상 Cloud SHA 조회·갱신 |
 | **EC2 IAM Role** | ECR Pull<br/>Parameter Store Read<br/>SSM Managed Instance | Backend / AI Image Pull<br/>Application Secret 조회<br/>SSM을 통한 EC2 관리 |
 
 ### 권한 구성 기준
@@ -778,7 +772,7 @@ flowchart TB
     FECI --> FESELECT["배포할 Frontend SHA 선택"]
     BECI --> BESELECT["배포할 Backend SHA 선택"]
     AICI --> AISELECT["배포할 AI SHA 선택"]
-    CLCI --> CLSELECT["배포할 Cloud 변경 선택"]
+    CLCI --> CLSELECT["배포할 Cloud SHA 선택"]
 
     FESELECT --> FECD["Frontend Repo<br/>CD Workflow 실행"]
     BESELECT --> BECD["Backend Repo<br/>CD Workflow 실행"]
@@ -793,6 +787,7 @@ flowchart TB
     FEAWS --> FEPREV["Parameter Store<br/>현재 정상 SHA 조회"]
     BEAWS --> BEPREV["Parameter Store<br/>현재 정상 SHA 조회"]
     AIAWS --> AIPREV["Parameter Store<br/>현재 정상 SHA 조회"]
+    CLAWS --> CLPREV["Parameter Store<br/>현재 정상 SHA 조회"]
 
     FEPREV --> FEDEPLOY["선택한 Artifact<br/>Production S3 반영"]
 
@@ -802,13 +797,13 @@ flowchart TB
     AIPREV --> AISSM["SSM을 통해 EC2 배포 실행"]
     AISSM --> AIDEPLOY["AI Image Tag 변경<br/>공통 Docker Compose 실행"]
 
-    CLAWS --> CLSSM["SSM을 통해 EC2 설정 반영"]
-    CLSSM --> CLDEPLOY["Docker Compose / Nginx 설정 반영"]
+    CLPREV --> CLSSM["SSM을 통해 EC2 설정 반영"]
+    CLSSM --> CLDEPLOY["선택한 SHA 시점의<br/>Docker Compose / Nginx 설정 반영"]
 
     FEDEPLOY --> FECHECK["Production URL 확인"]
     BEDEPLOY --> BECHECK["외부 Domain Health Check"]
     AIDEPLOY --> AICHECK["AI / Embedding Health Check"]
-    CLDEPLOY --> CLCHECK["변경 영향 대상<br/>기존 Health Check 확인"]
+    CLDEPLOY --> CLCHECK["Backend + AI<br/>기존 Health Check 수행"]
 
     FECHECK --> FEOK{"정상?"}
     BECHECK --> BEOK{"정상?"}
@@ -818,18 +813,17 @@ flowchart TB
     FEOK -- Yes --> FEUPDATE["current-sha 갱신"]
     BEOK -- Yes --> BEUPDATE["current-sha 갱신"]
     AIOK -- Yes --> AIUPDATE["current-sha 갱신"]
-    CLOK -- Yes --> CLSUCCESS["배포 완료"]
+    CLOK -- Yes --> CLUPDATE["current-sha 갱신"]
 
     FEOK -- No --> FEROLLBACK["기존 정상 SHA Artifact로 Rollback"]
     BEOK -- No --> BEROLLBACK["기존 정상 SHA Image로 Rollback"]
     AIOK -- No --> AIROLLBACK["기존 정상 SHA Image로 Rollback"]
-
-    CLOK -- No --> CLROLLBACK1["직전 정상 배포 Commit 확인"]
-    CLROLLBACK1 --> CLROLLBACK2["해당 설정 수동 재배포"]
+    CLOK -- No --> CLROLLBACK["기존 정상 SHA 시점의<br/>설정으로 자동 Rollback"]
 
     FEUPDATE --> FESUCCESS["배포 완료"]
     BEUPDATE --> BESUCCESS["배포 완료"]
     AIUPDATE --> AISUCCESS["배포 완료"]
+    CLUPDATE --> CLSUCCESS["배포 완료"]
 ```
 
 ### Repository별 최종 CD 흐름
@@ -839,8 +833,7 @@ flowchart TB
 | **Frontend** | Main Commit SHA Artifact | Production S3 | Production URL 확인 | 기존 정상 SHA Artifact 재배포 |
 | **Backend** | Main Commit SHA Image | ECR → EC2 Docker Compose | 외부 Domain Health Check | 기존 정상 SHA Image로 Rollback |
 | **AI** | Main Commit SHA Image | ECR → EC2 Docker Compose | AI / Embedding Health Check | 기존 정상 SHA Image로 Rollback |
-| **Cloud** | 검증된 Main Commit 설정 | Docker Compose / Nginx → EC2 | 변경 영향 대상의 기존 Health Check를 통해 확인 | 직전 정상 Git Commit 기준 복구 |
-
+| **Cloud** | Main Commit SHA 기준 설정 | Docker Compose / Nginx → EC2 | Backend + AI 기존 Health Check | 기존 정상 SHA 시점 설정으로 자동 Rollback |
 ---
 
 ### V1 CD 핵심 기준
@@ -851,7 +844,7 @@ flowchart TB
 - 배포 대상은 **Main Commit SHA** 기준으로 선택
 - 배포 후 최소 수준의 Health Check 수행
 - 성공 시 `current-sha` 갱신
-- 실패 시 Frontend / Backend / AI는 직전 정상 SHA로 Rollback하고, Cloud는 직전 정상 배포 Commit 기준으로 수동 복구
+- 실패 시 **각 Repository의 직전 정상 SHA를 기준으로 자동 Rollback**
 - 별도의 Semantic Versioning은 사용하지 않음
 
 결과적으로 V1에서는  
