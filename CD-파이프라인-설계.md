@@ -856,23 +856,103 @@ flowchart TB
 ## 현재 CD 설계의 한계
 
 현재 V1의 CD는  
-배포 절차를 자동화하여 특정 담당자에 대한 의존성을 줄이고,  
-배포 실패 시 직전 정상 상태로 빠르게 복구할 수 있도록 구성하였다.
+**배포 의존성을 줄이고, 운영 서버 직접 접근을 최소화하면서, 실패 시 빠르게 복구하는 것**을 우선하여 설계하였다.
 
-반면 초기 운영 복잡도를 낮추기 위해  
-무중단 배포, 통합 Release 관리, 복잡한 승인 절차 등은 제외하였다.
+이를 통해 구조를 단순하게 유지할 수 있지만,  
+그만큼 일부 자동화와 안정성은 포기하였다.
 
-특히 각 Repository를 독립적으로 배포하기 때문에  
-여러 Repository가 함께 변경되는 경우  
-배포 순서와 SHA 조합을 시스템이 자동으로 보장하지 않는다.
+---
 
-또한 Rollback은 주로 Application Artifact / Image / 설정 상태를 기준으로 수행하므로,  
-Database Schema나 데이터 변경까지 포함한 전체 시스템 Rollback을 보장하지는 않는다.
+### 1. 여러 Repository의 배포 조합을 자동으로 보장하지 않는다
+
+Frontend / Backend / AI / Cloud는  
+각 Repository에서 독립적으로 배포한다.
+
+따라서 하나의 기능이 여러 Repository에 걸쳐 변경되는 경우,  
+어떤 SHA 조합을 함께 배포해야 하는지 시스템이 자동으로 관리하지 않는다.
+
+**얻은 것**
+- Repository별 독립 배포
+- 단순한 Workflow
+- 필요한 구성요소만 빠르게 배포
+
+**한계**
+- 여러 Repository 간 배포 순서와 SHA 조합을 팀이 직접 확인해야 함
+- 잘못된 조합을 시스템 차원에서 막지는 못함
+
+---
+
+### 3. 무중단 배포를 보장하지 않는다
+
+현재 운영 환경은 **EC2 1대 + Docker Compose**이므로  
+Container 교체 과정에서 짧은 서비스 중단이 발생할 수 있다.
+
+**얻은 것**
+- 낮은 비용
+- 단순한 인프라와 배포 구조
+- 운영 부담 감소
+
+**한계**
+- 배포 중 서비스 중단 가능
+- Blue-Green / Rolling Deployment와 같은 무중단 배포는 지원하지 않음
+
+---
+
+### 3. Health Check만으로 실제 기능 전체를 검증하지 않는다
+
+CD에서는 배포 후 Application이 정상적으로 실행되는지를  
+최소 수준의 Health Check로 확인한다.
+
+따라서 Health Check가 성공하더라도  
+특정 API나 실제 사용자 기능에서 오류가 발생할 가능성은 남아 있다.
+
+**얻은 것**
+- 빠르고 단순한 배포 검증
+- CD Workflow 실행 시간 감소
+
+**한계**
+- 실제 사용자 흐름 전체를 검증하지 못함
+- Health Check에서 발견되지 않는 기능 오류가 운영에서 발생할 수 있음
+
+---
+
+### 4. Application Rollback이 전체 시스템 Rollback을 의미하지 않는다
+
+현재 Rollback은 Main Commit SHA를 기준으로  
+Artifact, Docker Image, Cloud 설정을 이전 상태로 되돌린다.
+
+하지만 Database Schema나 실제 데이터까지 변경된 경우에는  
+Application만 이전 Version으로 되돌려도 완전히 복구되지 않을 수 있다.
+
+**얻은 것**
+- Application 배포 실패 시 빠른 복구
+- SHA 기준의 단순한 Rollback
+
+**한계**
+- Database Schema / 데이터 변경까지 자동으로 복구하지 않음
+- 향후 DB Migration이 많아지면 별도 Rollback 전략이 필요함
+
+---
+
+### 5. 별도의 Staging 환경이 없다
+
+현재는 CI를 통과한 산출물을 Production에 배포한 뒤  
+Health Check를 수행한다.
+
+**얻은 것**
+- 추가 인프라 비용 없음
+- 관리해야 하는 환경 감소
+
+**한계**
+- Production과 유사한 환경에서 사전 배포 검증을 하지 못함
+- 실제 운영 환경에서만 발생하는 문제가 Production 배포 후 발견될 수 있음
+
+---
 
 > **현재 Trade-off**
 >
-> V1에서는 **단순한 배포 구조, 빠른 운영 반영, 낮은 관리 부담**을 얻는 대신  
-> **무중단 배포, 통합 Release 관리, Cross-Repository 배포 조정, 데이터 수준 Rollback**은 일부 포기하였다.
+> V1에서는 **낮은 비용, 단순한 운영 구조, 빠른 배포와 복구**를 얻는 대신  
+> **무중단 배포, Cross-Repository 배포 조정, Staging 검증, 강한 기능 검증, 데이터 수준 Rollback**은 초기 범위에서 제외하였다.
 >
-> 이후 여러 Repository 간 배포 충돌이나 운영 장애가 반복될 경우  
-> 통합 Release 관리, 배포 승인 단계, 무중단 배포, DB Migration 전략 등을 단계적으로 추가한다.
+> 이후 실제 운영에서 이러한 한계가 반복적으로 문제가 되는 경우  
+> 필요한 기능부터 단계적으로 추가한다.
