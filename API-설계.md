@@ -1,6 +1,6 @@
 # REST API 명세서
 
-> Google Sheets [API설계서](https://docs.google.com/spreadsheets/d/1PI4U3lwL1AtHHlWitjjKRwOFnXqX84ydxuwT-B4AOaY/edit?usp=sharing) 탭을 기준으로 API를 도메인과 URI prefix별로 정리한다.
+> Google Sheets [API설계서](https://docs.google.com/spreadsheets/d/1PI4U3lwL1AtHHlWitjjKRwOFnXqX84ydxuwT-B4AOaY/edit?usp=sharing) 탭을 기준으로 API를 URI prefix별로 정리한다.
 
 ## 1. 기본 정보
 
@@ -99,7 +99,7 @@ data: {"userNotiId":"1025"}
 
 SSE 연결 자체의 인증·서버 오류는 공통 오류 구조를 사용하고, 연결 후 이벤트의 `data` payload는 별도 이벤트 계약으로 관리한다.
 
-## 4. 도메인별 API
+## 4. API 목차
 
 아래 표의 URI는 반복을 줄이기 위해 `/api/v1`을 생략했다. 예를 들어 `/auth/login`은 `/api/v1/auth/login`을 의미한다.
 
