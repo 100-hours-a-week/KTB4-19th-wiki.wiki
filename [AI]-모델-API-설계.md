@@ -74,14 +74,14 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 `conversation_id` | string | O | 같은 대화와 진행 중인 민원 초안을 묶는 ID
 `trace_id` | string | O | AI 호출을 로그에서 찾기 위한 ID.. 응답에도 동일하게 반환
 `current_route` | string | X | 현재 이어지는 대화 종류: `complaint`, `knowledge`, `clarify`. 진행 중인 대화가 없으면 `null`
-`conversation_state` | string | X | 현재 대화 단계: `collecting`, `action_selection`, `guiding`, `ready_to_confirm`, `awaiting_inquiry_consent`, `clarifying`. `current_route`가 `null`이면 함께 `null`
+`conversation_state` | string | X | 현재 대화 단계: `collecting`, `action_selection`, `guiding`, `ready_to_confirm`, `clarifying`. `current_route`가 `null`이면 함께 `null`
 `message.message_id` | string | O | 이번 메시지의 ID. 중복 처리 방지에 사용
 `message.text` | string | 조건부 | 이번에 입력한 텍스트. 사진·버튼 입력만 있으면 `null` 가능
 `message.image_urls` | string | 조건부 | 이번 메시지에 새로 첨부한 이미지 URL 목록. 없으면 `[]`
 `message.user_action` | string | 조건부 | FE 버튼으로 전달된 사용자 선택: REQUEST_GUIDE, REQUEST_REGISTER. 일반 텍스트 입력이면 `null`
 `conversation_history.role` | string | X | 이전 메세지를 말한 주체: `user` 또는 `assistant`
 `conversation_history.content` | string | X | 이전 메세지 내용
-`complaint_draft.issue_type` | string | X | 민원 유형. 허용값은 `water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `other` 중 하나
+`complaint_draft.issue_type` | string | X | 민원 유형. 허용값은 `water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `qa_qard`, `other` 중 하나
 `complaint_draft.location` | string | X | 현재까지 파악된 발생 위치. 모르면 `null`
 `complaint_draft.symptom` | string | X | 입주민이 설명한 불편 증상
 `complaint_draft.occurred_at` | string | X | 불편이 발생하거나 발견된 시각. 모르면 `null`
@@ -147,6 +147,7 @@ AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사
 | `pest` | 바퀴벌레 등 해충 출몰 |
 | `facility` | 엘리베이터, 공동 현관, 주차장 등 공용시설 문제 |
 | `noise` | 층간소음, 공사 소음 |
+| `qa_qard` | 건물 문서에서 충분한 근거를 찾지 못해 관리자 답변이 필요한 질의 |
 | `other` | 분류 불가 또는 정보 부족 |
 
 AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분류가 어렵거나 정보가 부족하면 `other`를 사용하며 새로운 유형명을 임의로 생성하지 않는다.
