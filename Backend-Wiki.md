@@ -1,7 +1,7 @@
 # zipsAI Backend Wiki
 
 ### [서비스 바로가기](https://zips-ai.com)
-[Backend Repository](https://github.com/100-hours-a-week/zipsAI-Backend)
+[Backend Repository](https://github.com/100-hours-a-week/KTB4-19th-BE)
 
 <br />
 
