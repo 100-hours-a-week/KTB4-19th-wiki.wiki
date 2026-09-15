@@ -27,7 +27,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
 ### 2-1. 대화 진입점 — `POST /api/v3/ai/converse`
 
-#### 요청 예시
+#### 1) 요청 예시
 
 ```json
 {
@@ -81,7 +81,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 `message.user_action` | string | 조건부 | FE 버튼으로 전달된 사용자 선택: REQUEST_GUIDE, REQUEST_REGISTER. 일반 텍스트 입력이면 `null`
 `conversation_history.role` | string | X | 이전 메세지를 말한 주체: `user` 또는 `assistant`
 `conversation_history.content` | string | X | 이전 메세지 내용
-`complaint_draft.issue_type` | string | X | 민원 유형. 허용값은 `water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `qa_qard`, `other` 중 하나
+`complaint_draft.issue_type` | string | X | 민원 유형. 허용값은 `water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `qa_card`, `other` 중 하나
 `complaint_draft.location` | string | X | 현재까지 파악된 발생 위치. 모르면 `null`
 `complaint_draft.symptom` | string | X | 입주민이 설명한 불편 증상
 `complaint_draft.occurred_at` | string | X | 불편이 발생하거나 발견된 시각. 모르면 `null`
@@ -89,7 +89,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
 `current_route`는 직전 응답의 경로를 무조건 전달하는 값이 아니다. 아직 끝나지 않은 흐름이 있을 때만 전달하며, `current_route`가 `null`이면 `conversation_state`도 `null`이어야 한다.
 
-#### 성공 응답 예시 — `200 OK`
+#### 2) 성공 응답 예시 — `200 OK`
 
 ```json
 {
@@ -127,11 +127,39 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.requested_action` | string | O | 사용자 목적: `guide`, `register`, `unknown`, `null` |
 | `data.next_state` | string | O | 다음 턴 상태. 대화가 종료되면 `null` |
 | `data.reply` | string | O | 화면에 보여줄 AI 답변 |
-| `data.result` | object | O | 경로별 결과. 민원은 `draft_patch`, `missing_fields`, `image_analysis`; 질의는 `citations`, `has_sufficient_evidence`를 사용 |
+| `data.result` | object | O | 경로별 결과. 민원은 `draft_patch`, `missing_fields`, `image_analysis`; 질의는 `citations`, `has_sufficient_evidence`를 사용. 질의 근거 부족 시 `draft_patch`에 `qa_card` 초안을 함께 반환 |
 | `data.trace_id` | string | O | 요청의 `trace_id`와 같은 추적 ID |
 | `data.meta` | object | O | 모델명과 처리 시간 같은 운영용 정보 |
 
 AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 백엔드가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
+> 질의는 응답에서 next_state 가 null이다.  충분한 근거를 찾지 못하면(`has_sufficient_evidence: false`) AI는 답변 불가 안내를 `reply`에 담고, 같은 응답의 `draft_patch`에 `issue_type: "qa_card"` 초안을 함께 반환한다. 백엔드는 이 초안을 QA 카드로 저장해 관리자에게 전달하고, 관리자 답변이 완료된 카드는 색인 파이프라인을 거쳐 검색 지식으로 추가된다.
+
+#### 3) 질의 근거 부족 응답 예시 — `200 OK`
+
+```json
+{
+  "message": "ai_response_success",
+  "data": {
+    "route": "knowledge",
+    "requested_action": null,
+    "next_state": null,
+    "reply": "건물 문서에서 근거를 찾지 못해 답변드리기 어렵습니다. 질문을 관리자에게 전달해 두었습니다.",
+    "result": {
+      "draft_patch": {
+        "issue_type": "qa_card",
+        "location": null,
+        "symptom": "엘리베이터 정기 점검 일정 문의"
+      },
+      "missing_fields": [],
+      "citations": [],
+      "has_sufficient_evidence": false,
+      "image_analysis": null
+    },
+    "trace_id": "conv-002-005",
+    "meta": { "model": "gpt-5-nano", "timing_ms": 512 }
+  }
+}
+```
 
 <details>
 <summary><h4>V1 민원 택소노미 보기</h4></summary>
@@ -147,12 +175,17 @@ AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사
 | `pest` | 바퀴벌레 등 해충 출몰 |
 | `facility` | 엘리베이터, 공동 현관, 주차장 등 공용시설 문제 |
 | `noise` | 층간소음, 공사 소음 |
-| `qa_qard` | 건물 문서에서 충분한 근거를 찾지 못해 관리자 답변이 필요한 질의 |
+| `qa_card` | 건물 문서에서 충분한 근거를 찾지 못해 관리자 답변이 필요한 질의 |
 | `other` | 분류 불가 또는 정보 부족 |
 
 AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분류가 어렵거나 정보가 부족하면 `other`를 사용하며 새로운 유형명을 임의로 생성하지 않는다.
 
 </details>
+
+#### 4) 해결 가이드 응답
+
+`user_action: REQUEST_GUIDE` 또는 해결 방법을 묻는 발화로 해결 가이드가 요청되면, AI는 `route: "complaint"`, `requested_action: "guide"`, `next_state: "guiding"`으로 응답하고 `reply`에 조치 순서 안내를 담는다. 근거로 사용한 건물 문서·QA 해결 이력은 `citations`에 담고, 웹 검색 결과를 보조로 사용한 경우 해당 항목에 `url`을 추가해 출처를 구분한다. 가이드로 해결되지 않으면 민원 접수 흐름으로 전환하고, 질의 과정에서 파악한 내용은 `complaint_draft`로 이어받는다.
+
 
 ### 2-2. 인사이트 생성 — `POST /api/v3/ai/insights/generate`
 
