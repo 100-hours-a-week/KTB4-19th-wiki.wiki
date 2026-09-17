@@ -39,12 +39,11 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
   "conversation_id": "conv-001",
   "trace_id": "conv-001-003",
   "current_route": "complaint",
-  "conversation_state": "action_selection",
+  "conversation_state": "collecting",
   "message": {
     "message_id": "msg-003",
     "text": null,
     "image_urls": [],
-    "user_action": "REQUEST_REGISTER"
   },
   "conversation_history": [
     {
@@ -68,26 +67,25 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
  필드 | 타입 | 필수 | 설명 
  --- | --- | --- | --- 
-`building_id` | integer | O | 문서를 검색하고 민원을 구분할 기준이 되는 건물 ID
-`resident_context.unit_id` | integer | O | 요청한 입주민의 세대 ID
-`resident_context.resident_id` | string | O | 요청한 입주민의 ID
-`conversation_id` | string | O | 같은 대화와 진행 중인 민원 초안을 묶는 ID
-`trace_id` | string | O | AI 호출을 로그에서 찾기 위한 ID.. 응답에도 동일하게 반환
-`current_route` | string | X | 현재 이어지는 대화 종류: `complaint`, `knowledge`, `clarify`. 진행 중인 대화가 없으면 `null`
-`conversation_state` | string | X | 현재 대화 단계: `collecting`, `action_selection`, `guiding`, `ready_to_confirm`, `clarifying`. `current_route`가 `null`이면 함께 `null`
-`message.message_id` | string | O | 이번 메시지의 ID. 중복 처리 방지에 사용
-`message.text` | string | 조건부 | 이번에 입력한 텍스트. 사진·버튼 입력만 있으면 `null` 가능
-`message.image_urls` | string | 조건부 | 이번 메시지에 새로 첨부한 이미지 URL 목록. 없으면 `[]`
-`message.user_action` | string | 조건부 | FE 버튼으로 전달된 사용자 선택: REQUEST_GUIDE, REQUEST_REGISTER. 일반 텍스트 입력이면 `null`
-`conversation_history.role` | string | X | 이전 메세지를 말한 주체: `user` 또는 `assistant`
-`conversation_history.content` | string | X | 이전 메세지 내용
-`complaint_draft.issue_type` | string | X | 민원 유형. 허용값은 `water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `qa_card`, `other` 중 하나
+`building_id` | integer | O | 문서를 검색하고 민원을 구분할 기준이 되는 **건물 ID**.
+`resident_context.unit_id` | integer | O | 요청한 **입주민의 세대 ID**.
+`resident_context.resident_id` | string | O | 요청한 **입주민의 ID**.
+`conversation_id` | string | O | 같은 대화와 진행 중인 민원 초안을 묶는 **대화방(채팅) ID**.
+`trace_id` | string | O | AI 요청-응답 호출을 로그에서 찾기 위한 ID. 요청1개에 대한 응답1개 매칭.
+`current_route` | string | X | 현재 이어지는 대화 종류: <br>- 민원(`complaint`).<br>- 질의(`knowledge`).<br>- 불확실(`clarify`). <br>제일 처음 새로운 대화가 시작될 때는 `null`로 요청.
+`conversation_state` | string | X | 현재 대화 단계: <br>- 민원 접수에 필요한 정보 수집(`collecting`).<br>- 민원 중 해결가이드(`guiding`).<br>- 민원 중 불확실(`clarifying`). <br>질의는 `null`. <br>`current_route`가 `null`이면 함께 `null`.
+`message.message_id` | string | O | 이번 메시지의 ID. 대화 중복 처리 방지에 사용.
+`message.text` | string | nullable | 이번 메세지에서 입력된 텍스트. 사진만 왔다면 `null` 가능.
+`message.image_urls` | array<string> | nullable | 이번 메시지에 새로 첨부한 이미지 URL 목록. 없으면 `[]`.
+`conversation_history.role` | string | X | 이전 메세지를 말한 주체: `user` 또는 `assistant`.
+`conversation_history.content` | string | X | 이전 메세지 내용.
+`complaint_draft.issue_type` | string | X | 민원 유형. <br>허용값은 11개 (`water_supply`, `drain`, `leak`, `heating`, `electricity`, `mold`, `pest`, `facility`, `noise`, `qa_card`, `other`) 중 하나.
 `complaint_draft.location` | string | X | 현재까지 파악된 발생 위치. 모르면 `null`
 `complaint_draft.symptom` | string | X | 입주민이 설명한 불편 증상
 `complaint_draft.occurred_at` | string | X | 불편이 발생하거나 발견된 시각. 모르면 `null`
-`complaint_draft.image_urls` | string | X | 민원 초안에 연결된 이미지 URL 목록. 없으면 `[]`
+`complaint_draft.image_urls` | array<string> | X | 민원 초안에 연결된 이미지 URL 목록. 없으면 `[]`
 
-`current_route`는 직전 응답의 경로를 무조건 전달하는 값이 아니다. 아직 끝나지 않은 흐름이 있을 때만 전달하며, `current_route`가 `null`이면 `conversation_state`도 `null`이어야 한다.
+> `current_route`는 직전 응답의 경로를 무조건 전달하는 값이 아니다. 아직 끝나지 않은 흐름이 있을 때만 전달하며, `current_route`가 `null`이면 `conversation_state`도 `null`이어야 한다.
 
 #### 2) 성공 응답 예시 — `200 OK`
 
@@ -97,7 +95,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
   "data": {
     "route": "complaint",
     "requested_action": "register",
-    "next_state": "ready_to_confirm",
+    "next_state": "null",
     "reply": "A동 3층 욕실의 단수 민원으로 접수할까요?",
     "result": {
       "draft_patch": {
@@ -121,15 +119,15 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `message` | string | O | 성공 여부를 나타내는 메시지. 성공 시 `ai_response_success` |
-| `data` | object | O | AI가 처리한 대화 결과 |
-| `data.route` | string | O | AI가 처리한 대화 종류: `complaint`, `knowledge`, `clarify` |
-| `data.requested_action` | string | O | 사용자 목적: `guide`, `register`, `unknown`, `null` |
-| `data.next_state` | string | O | 다음 턴 상태. 대화가 종료되면 `null` |
-| `data.reply` | string | O | 화면에 보여줄 AI 답변 |
-| `data.result` | object | O | 경로별 결과. 민원은 `draft_patch`, `missing_fields`, `image_analysis`; 질의는 `citations`, `has_sufficient_evidence`를 사용. 질의 근거 부족 시 `draft_patch`에 `qa_card` 초안을 함께 반환 |
-| `data.trace_id` | string | O | 요청의 `trace_id`와 같은 추적 ID |
-| `data.meta` | object | O | 모델명과 처리 시간 같은 운영용 정보 |
+| `message` | string | O | 성공 여부를 나타내는 메시지. 성공 시 `ai_response_success`, 실패 시 `ai_response_error`. <br> 실패는 [2-4 참고](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/%5BAI%5D-%EB%AA%A8%EB%8D%B8-API-%EC%84%A4%EA%B3%84/_edit#2-4-%EC%9D%91%EB%8B%B5-%EC%83%81%ED%83%9C-%EC%BD%94%EB%93%9C-%EB%B0%8F-%EC%98%A4%EB%A5%98-%EC%B2%98%EB%A6%AC). |
+| `data` | object | O | AI가 처리한 대화 결과. |
+| `data.route` | string | O | AI가 처리한 대화 종류: 민원(`complaint`), 질의(`knowledge`), 불확실(`clarify`). |
+| `data.requested_action` | string | O | 사용자 목적: 민원 해결가이드(`guide`), 민원 접수(`register`), 민원 중 가이드인지 접수인지 불확실(`unknown`), `null`. |
+| `data.next_state` | string | O | 다음 턴 상태. `conversation_state`와 동일한 값을 가진다. <br>대화가 종료되면 `null`. |
+| `data.reply` | string | O | 화면에 보여줄 AI 답변. |
+| `data.result` | object | O | 경로별 결과. <br>민원은 `draft_patch`, `missing_fields`, `image_analysis`; 질의는 `citations`, `has_sufficient_evidence`를 사용. <br>질의 근거 부족 시 `draft_patch`에 `qa_card` 초안을 함께 반환 |
+| `data.trace_id` | string | O | 요청의 `trace_id`와 같은 추적 ID. |
+| `data.meta` | object | O | 모델명과 처리 시간 같은 운영용 정보. |
 
 AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 백엔드가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
 > 질의는 응답에서 next_state 가 null이다.  충분한 근거를 찾지 못하면(`has_sufficient_evidence: false`) AI는 답변 불가 안내를 `reply`에 담고, 같은 응답의 `draft_patch`에 `issue_type: "qa_card"` 초안을 함께 반환한다. 백엔드는 이 초안을 QA 카드로 저장해 관리자에게 전달하고, 관리자 답변이 완료된 카드는 색인 파이프라인을 거쳐 검색 지식으로 추가된다.
@@ -184,7 +182,7 @@ AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분�
 
 #### 4) 해결 가이드 응답
 
-`user_action: REQUEST_GUIDE` 또는 해결 방법을 묻는 발화로 해결 가이드가 요청되면, AI는 `route: "complaint"`, `requested_action: "guide"`, `next_state: "guiding"`으로 응답하고 `reply`에 조치 순서 안내를 담는다. 근거로 사용한 건물 문서·QA 해결 이력은 `citations`에 담고, 웹 검색 결과를 보조로 사용한 경우 해당 항목에 `url`을 추가해 출처를 구분한다. 가이드로 해결되지 않으면 민원 접수 흐름으로 전환하고, 질의 과정에서 파악한 내용은 `complaint_draft`로 이어받는다.
+근거로 사용한 건물 문서·QA 해결 이력은 `citations`에 담고, 웹 검색 결과를 보조로 사용한 경우 해당 항목에 `url`을 추가해 출처를 구분한다. 가이드로 해결되지 않으면 민원 접수 흐름으로 전환하고, 질의 과정에서 파악한 내용은 `complaint_draft`로 이어받는다.
 
 
 ### 2-2. 인사이트 생성 — `POST /api/v3/ai/insights/generate`
@@ -288,8 +286,6 @@ AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분�
 | `insights.metrics` | object | O | 비교에 사용한 건수 정보. `recent_count`, `previous_count`, `delta_count`, `distinct_unit_count`를 포함 |
 | `insights.evidence` | integer | O | 판단 근거가 된 원본 민원 ID 목록 |
 | `insights.suggested_follow_up` | string | O | 관리자가 확인할 다음 작업 제안 |
-
-`evidence`에는 요청의 기간별 민원에 포함된 `complaint_id`만 담을 수 있다. AI는 원인·수리 필요 여부를 확정하지 않고, `REQUIRES_VERIFICATION` 상태의 후보와 다음 확인 작업만 반환한다.
 
 ### 2-3. 상태 확인 — `GET /health`
 
