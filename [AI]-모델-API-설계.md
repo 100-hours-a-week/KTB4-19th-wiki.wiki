@@ -25,121 +25,140 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 - 성공 응답 예시 아래에는 `필드 / 타입 / 필수 / 설명` 표를 두어 출력 스키마를 명시한다.
 - 오류 응답은 엔드포인트마다 JSON을 반복하지 않고, [2-4. 응답 상태 코드 및 오류 처리](#2-4-응답-상태-코드-및-오류-처리)에서 공통 형식과 엔드포인트별 상태 코드를 정의한다.
 
+
 ### 2-1. 대화 진입점 — `POST /api/v3/ai/converse`
 
 #### 1) 요청 예시
 
 ```json
 {
-    "building_id": 1,
-    "resident_context": {
-      "unit_id": 57,
-      "resident_id": "linda"
-    },
-    "conversation_id": "conv-001",
-    "trace_id": "conv-001-001",
-    "current_route": null,
-    "complaint_state": null,
-    "message": {
-      "message_id": "msg-001",
-      "text": "A동 3층 욕실인데 아침부터 온수가 안 나와요.",
-      "image_urls": []
-    },
-    "conversation_history": [],
-    "complaint_draft": null
-  }
+  "building_id": 1,
+  "room_no": "301",
+  "resident_id": "linda",
+  "conversation_id": "conv-001",
+  "trace_id": "conv-001-001",
+  "current_route": null,
+  "current_complaint_state": null,
+  "message": {
+    "message_id": "msg-001",
+    "text": "A동 3층 욕실인데 아침부터 온수가 안 나와요.",
+    "image_urls": []
+  },
+  "conversation_history": [],
+  "complaint_draft": null
+}
 ```
 
  필드 | 타입 | 필수 | 설명 
  --- | --- | --- | --- 
 `building_id` | integer | O | 문서를 검색하고 민원을 구분할 기준이 되는 **건물 ID**.
-`resident_context.unit_id` | integer | O | 요청한 **입주민의 세대 ID**.
-`resident_context.resident_id` | string | O | 요청한 **입주민의 ID**.
+`room_no` | string | O | 요청한 입주민 세대의 **호수**. 예: `301`, `A-301`.
+`resident_id` | string | O | 요청한 **입주민의 ID**.
 `conversation_id` | string | O | 같은 대화와 진행 중인 민원 초안을 묶는 **대화방(채팅) ID**.
-`trace_id` | string | O | AI 요청-응답 호출을 로그에서 찾기 위한 ID. 요청1개에 대한 응답1개 매칭.
+`trace_id` | string | O | AI 요청-응답 호출을 로그에서 찾기 위한 ID. 요청 1개에 대한 응답 1개를 매칭한다.
 `current_route` | string(nullable) | O | 현재 대화 경로. 민원(`complaint`), 질의(`knowledge`), 불확실(`clarify`) 중 하나. <br>제일 처음 새로운 대화가 시작될 때는 `null`로 요청.
-`complaint_state` | string(nullable) | O | current_route가 complaint일 때의 민원 상태. <br>- 민원 접수에 필요한 정보 수집(`collecting`).<br>- 민원 중 해결가이드(`guiding`).<br>- 민원 중 불확실(`clarifying`). 그 외 경로에서는 모두 `null`.
-`message.message_id` | string | O | 이번 메시지의 ID. 대화 중복 처리 방지에 사용.
-`message.text` | string(nullable) | O | 이번 메세지에서 입력된 텍스트. 사진만 왔다면 `null` 가능.
+`current_complaint_state` | string(nullable) | O | `current_route`가 `complaint`일 때의 현재 민원 상태. <br>- 민원 접수에 필요한 정보 수집(`collecting`).<br>- 민원 중 해결 가이드(`guiding`).<br>- 민원 중 불확실(`clarifying`). 그 외 경로에서는 모두 `null`.
+`message.message_id` | string | O | 이번 메시지의 ID. 같은 `conversation_id` 안에서 고유하며, 대화 중복 처리 방지에 사용.
+`message.text` | string(nullable) | O | 이번 메시지에서 입력된 텍스트. 사진만 왔다면 `null` 가능.
 `message.image_urls` | array<string> | O | 이번 메시지에 새로 첨부한 이미지 URL 목록. 없으면 `[]`.
-`conversation_history` | array<object> | O | 이전 대화 목록. 없으면 `[]`.
+`conversation_history` | array<object> | O | 이전 대화 목록. 오래된 메시지부터 정렬하며, 현재 `message`는 포함하지 않는다. 없으면 `[]`.
+`conversation_history[].message_id` | string | O | 이전 메시지의 ID.
+`conversation_history[].role` | string | O | 메시지 작성자. 사용자(`user`) 또는 AI(`assistant`).
+`conversation_history[].text` | string(nullable) | O | 이전 메시지의 텍스트. 이미지로만 구성되었다면 `null` 가능.
+`conversation_history[].image_urls` | array<string> | O | 이전 메시지에 첨부된 이미지 URL 목록. 없으면 `[]`.
+`complaint_draft` | object(nullable) | O | 현재까지 누적된 민원 초안. 새로운 대화이거나 민원 초안이 없으면 `null`.
 `complaint_draft.issue_type` | string | X | [허용된 민원 유형](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/%5BAI%5D-%EB%AA%A8%EB%8D%B8-API-%EC%84%A4%EA%B3%84/_edit#v1-%EB%AF%BC%EC%9B%90-%ED%83%9D%EC%86%8C%EB%85%B8%EB%AF%B8-%EB%B3%B4%EA%B8%B0) 중 하나. 분류가 어려우면 `other`.
 `complaint_draft.location` | string(nullable) | X | 현재까지 파악된 발생 위치. 모르면 `null`.
-`complaint_draft.symptom` | string(nullable) | X | 일반 민원에서는 불편 증상. `issue_type`기 `qa_card`이면 관리자에게 전달할 질문 원문.
-`complaint_draft.occurred_at` | string(nullable) | X | 불편이 발생하거나 발견된 시각. 모르면 `null`.
+`complaint_draft.symptom` | string(nullable) | X | 현재까지 파악된 불편 증상. 모르면 `null`.
+`complaint_draft.occurred_at` | string(nullable) | X | 불편이 발생하거나 발견된 시각. ISO 8601 형식으로 전달하며, 모르면 `null`.
 `complaint_draft.image_urls` | array<string> | X | 민원 초안에 연결된 이미지 URL 목록. 없으면 `[]`.
 
-> `current_route`가 `complaint`가 아니면 `complaint_state`는 `null`이다. `current_route`가 `null`이면 `complaint_state`도 `null`이다.
+> `current_route`가 `complaint`가 아니면 `current_complaint_state`는 `null`이다. `current_route`가 `null`이면 `current_complaint_state`도 `null`이다.
+
+> `message.text`가 `null`이거나 빈 문자열이면 `message.image_urls`에는 최소 1개의 이미지 URL이 있어야 한다. 반대로 `message.image_urls`가 비어 있으면 `message.text`에는 빈 문자열이 아닌 텍스트가 있어야 한다.
+
+> `image_urls`에는 백엔드가 접근 권한과 형식을 검증한 URL만 전달한다. `occurred_at`의 기준 시간대는 `Asia/Seoul`로 한다.
 
 #### 2) 성공 응답 예시 — `200 OK`
 
 ```json
 {
-    "message": "ai_response_success",
-    "trace_id": "conv-001-001",
-    "data": {
-      "route": "complaint",
-      "requested_action": "register",
-      "next_complaint_state": null,
-      "reply": "A동 3층 욕실의 온수 문제로 민원을 접수할까요?",
-      "result": {
-        "draft_patch": {
-          "issue_type": "water_supply",
-          "location": "A동 3층 욕실",
-          "symptom": "온수가 나오지 않음"
-        },
-        "missing_fields": [],
-        "citations": [],
-        "has_sufficient_evidence": null,
-        "image_analysis": null
+  "code": "ai_response_success",
+  "trace_id": "conv-001-001",
+  "data": {
+    "route": "complaint",
+    "complaint_intent": "register",
+    "next_complaint_state": null,
+    "reply": "A동 3층 욕실의 온수 문제로 민원을 접수할까요?",
+    "result": {
+      "draft_patch": {
+        "issue_type": "water_supply",
+        "location": "A동 3층 욕실",
+        "symptom": "온수가 나오지 않음"
       },
-      "meta": {
-        "model": "gpt-5-nano",
-        "timing_ms": 842
-      }
+      "qa_card_draft": null,
+      "missing_fields": [],
+      "citations": [],
+      "has_sufficient_evidence": null,
+      "image_analysis": null
+    },
+    "meta": {
+      "model": "gpt-5-nano",
+      "timing_ms": 842
     }
   }
+}
 ```
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `message` | string | O | 성공 여부를 나타내는 메시지. 성공 시 `ai_response_success`, 실패 시 `ai_response_error`. <br> 실패는 [2-4 참고](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/%5BAI%5D-%EB%AA%A8%EB%8D%B8-API-%EC%84%A4%EA%B3%84/_edit#2-4-%EC%9D%91%EB%8B%B5-%EC%83%81%ED%83%9C-%EC%BD%94%EB%93%9C-%EB%B0%8F-%EC%98%A4%EB%A5%98-%EC%B2%98%EB%A6%AC). |
+| `code` | string | O | 응답 결과 코드. 성공 시 `ai_response_success`, 실패 시 `ai_response_error`. <br> 실패는 [2-4 참고](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/%5BAI%5D-%EB%AA%A8%EB%8D%B8-API-%EC%84%A4%EA%B3%84/_edit#2-4-%EC%9D%91%EB%8B%B5-%EC%83%81%ED%83%9C-%EC%BD%94%EB%93%9C-%EB%B0%8F-%EC%98%A4%EB%A5%98-%EC%B2%98%EB%A6%AC). |
 | `trace_id` | string | O | 요청의 `trace_id`와 같은 추적 ID. |
 | `data` | object | O | AI가 처리한 대화 결과. |
 | `data.route` | string | O | AI가 처리한 대화 종류: 민원(`complaint`), 질의(`knowledge`), 불확실(`clarify`). |
-| `data.requested_action` | string(nullable) | O | 사용자 목적: 민원 해결가이드(`guide`), 민원 접수(`register`), 민원 중 가이드인지 접수인지 불확실(`unknown`), `null`. |
+| `data.complaint_intent` | string(nullable) | O | 민원 경로에서 파악한 사용자 목적: 해결 가이드(`guide`), 민원 접수(`register`), 가이드인지 접수인지 불확실(`unknown`). 민원 경로가 아니면 `null`. |
 | `data.next_complaint_state` | string(nullable) | O | 다음 민원 상태. `collecting`, `guiding`, `clarifying` 중 하나이며, 질의·불확실 경로 또는 AI 처리가 끝난 경우 `null`. |
 | `data.reply` | string | O | 화면에 보여줄 AI 답변. |
-| `data.result` | object | O | 경로별 결과. <br>민원은 `draft_patch`, `missing_fields`, `image_analysis`; 질의는 `citations`, `has_sufficient_evidence`를 사용. <br>질의 근거 부족 시 `draft_patch`에 `qa_card` 초안을 함께 반환 |
-| `data.result.draft_patch` | object (nullable) | O | 이번 응답에서 새로 추출하거나 변경한 초안 필드. 변경 사항이 없으면 `null`. |
-| `data.result.missing_fields` | array<string> | O | 아직 부족한 필드 목록. 허용값은 `location`,`symptom`. 없으면 `[]`. |
+| `data.result` | object | O | 경로별 결과. <br>민원은 `draft_patch`, `missing_fields`, `image_analysis`를 사용하고 해결 가이드에 근거가 있으면 `citations`를 함께 사용한다. 질의는 `citations`, `has_sufficient_evidence`를 사용하며, 질의 근거가 부족하면 `qa_card_draft`를 함께 반환한다. |
+| `data.result.draft_patch` | object(nullable) | O | 민원 경로에서 이번 응답으로 새로 추출하거나 변경한 민원 초안 필드. 변경 사항이 없거나 민원 경로가 아니면 `null`. |
+| `data.result.qa_card_draft` | object(nullable) | O | 질의 근거가 부족할 때 관리자에게 전달할 QA 카드 초안. 그 외에는 `null`. |
+| `data.result.qa_card_draft.question` | string | X | 관리자에게 전달할 사용자 질문 원문. |
+| `data.result.missing_fields` | array<string> | O | 아직 부족한 민원 필드 목록. 허용값은 `location`, `symptom`. 없으면 `[]`. |
 | `data.result.citations` | array<object> | O | 답변에 사용한 근거 목록. 없으면 `[]`. |
-| `data.result.has_sufficient_evidence` | boolean (nullable) | O | 질의 근거 충분 여부. 민원 경로에서는 `null`. |
-| `data.result.image_analysis` | object (nullable) | O | 이미지 분석 결과. 이미지가 없으면 `null`. |
+| `data.result.citations[].source_type` | string | O | 근거 출처. 건물 문서(`building_document`), QA 해결 이력(`qa_history`), 웹 검색(`web`) 중 하나. |
+| `data.result.citations[].source_id` | string(nullable) | O | 내부 문서 또는 QA 해결 이력의 ID. 웹 검색 결과이면 `null`. |
+| `data.result.citations[].title` | string | O | 근거 제목. |
+| `data.result.citations[].snippet` | string(nullable) | O | 답변의 근거가 된 내용 일부. 없으면 `null`. |
+| `data.result.citations[].url` | string(nullable) | O | 웹 검색 결과의 원문 URL. 내부 문서 또는 QA 해결 이력이면 `null`. |
+| `data.result.has_sufficient_evidence` | boolean(nullable) | O | 질의 근거 충분 여부. 민원 경로에서는 `null`. |
+| `data.result.image_analysis` | object(nullable) | O | 이미지 분석 결과. 이미지가 없거나 이미지 분석을 수행하지 않으면 `null`. |
 | `data.meta` | object | O | 모델명과 처리 시간 같은 운영용 정보. |
->`draft_patch`는 `complaint_draft`와 같은 필드를 사용하며, 이번 응답에서 새로 추출되거나 변경된 필드만 포함한다.
+| `data.meta.model` | string | O | 응답 생성에 사용한 모델명. |
+| `data.meta.timing_ms` | integer | O | AI 서버가 요청을 처리하는 데 걸린 전체 시간(ms). |
+
+> `draft_patch`는 `complaint_draft`와 같은 필드를 사용하며, 이번 응답에서 새로 추출되거나 변경된 필드만 포함한다. 생략한 필드는 기존 값을 유지하고, 명시적으로 `null`을 반환한 필드는 기존 값을 비운다.
 
 AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 백엔드가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
->민원 초안이 완성되면 백엔드는 AI 응답을 바탕으로 확인 카드를 표시한다. 입주민의 접수 확인 결과는 AI API에 전달하지 않으며, 백엔드가 직접 민원을 저장하고 대화를 종료한다.
 
-> 질의는 응답에서 next_complaint_state 가 null이다.  충분한 근거를 찾지 못하면(`has_sufficient_evidence: false`) AI는 답변 불가 안내를 `reply`에 담고, 같은 응답의 `draft_patch`에 `issue_type: "qa_card"` 초안을 함께 반환한다. 백엔드는 이 초안을 QA 카드로 저장해 관리자에게 전달하고, 관리자 답변이 완료된 카드는 색인 파이프라인을 거쳐 검색 지식으로 추가된다.
+> 민원 초안이 완성되면 백엔드는 AI 응답을 바탕으로 확인 카드를 표시한다. 입주민의 접수 확인 결과는 AI API에 전달하지 않으며, 백엔드가 직접 민원을 저장하고 대화를 종료한다.
+
+> 질의는 응답에서 `next_complaint_state`가 `null`이다. 충분한 근거를 찾지 못하면(`has_sufficient_evidence: false`) AI는 답변 불가 안내를 `reply`에 담고, 같은 응답의 `qa_card_draft`에 관리자에게 전달할 질문을 반환한다. 백엔드는 이 초안을 QA 카드로 저장해 관리자에게 전달하고, 관리자 답변이 완료된 카드는 색인 파이프라인을 거쳐 검색 지식으로 추가한다.
 
 #### 3) 질의 근거 부족 응답 예시 — `200 OK`
 
 ```json
 {
-  "message": "ai_response_success",
+  "code": "ai_response_success",
   "trace_id": "conv-002-005",
   "data": {
     "route": "knowledge",
-    "requested_action": null,
+    "complaint_intent": null,
     "next_complaint_state": null,
     "reply": "건물 문서에서 근거를 찾지 못해 답변드리기 어렵습니다. 질문을 관리자에게 전달해 두었습니다.",
     "result": {
-      "draft_patch": {
-        "issue_type": "qa_card",
-        "location": null,
-        "symptom": "엘리베이터 정기 점검 일정 문의"
+      "draft_patch": null,
+      "qa_card_draft": {
+        "question": "엘리베이터 정기 점검 일정 문의"
       },
       "missing_fields": [],
       "citations": [],
@@ -165,12 +184,12 @@ AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사
 | `pest` | 바퀴벌레 등 해충 출몰 |
 | `facility` | 엘리베이터, 공동 현관, 주차장 등 공용시설 문제 |
 | `noise` | 층간소음, 공사 소음 |
-| `qa_card` | 건물 문서에서 충분한 근거를 찾지 못해 관리자 답변이 필요한 질의 |
 | `other` | 분류 불가 또는 정보 부족 |
 
 AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분류가 어렵거나 정보가 부족하면 `other`를 사용하며 새로운 유형명을 임의로 생성하지 않는다.
 
 </details>
+
 
 #### 4) 해결 가이드 응답
 
