@@ -13,6 +13,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | 구분 | Method | Endpoint | 호출 주체 | 역할 |
 | --- | --- | --- | --- | --- |
 | 대화 진입점 | `POST` | `/api/v3/ai/converse` | 백엔드 | 실시간 질의·민원·추가 확인 대화 처리 |
+| 문서 색인·정리 | `POST` | `/api/v3/ai/indexing/jobs` | 백엔드 | 건물 문서를 색인하고, 필요 시 유효 목록 밖의 기존 문서를 정리 |
 | 인사이트 생성 | `POST` | `/api/v3/ai/insights/generate` | 인사이트 배치 워커 | 민원 DB를 바탕으로 AI 인사이트 생성 |
 | 상태 확인 | `GET` | `/health` | 로드밸런서·모니터링 | AI와 필수 의존성의 준비 상태 확인 |
 
@@ -21,9 +22,11 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
 ### 응답 표현 규칙
 
-- 각 엔드포인트에는 대표적인 **`200 OK` 성공 응답**만 JSON 예시로 제시한다.
+- 각 엔드포인트에는 대표 성공 응답을 제시한다. 동기 요청은 `200 OK` JSON 응답을, 문서 색인 API는 `202 Accepted` 빈 응답을 사용한다.
 - 성공 응답 예시 아래에는 `필드 / 타입 / 필수 / 설명` 표를 두어 출력 스키마를 명시한다.
-- 오류 응답은 엔드포인트마다 JSON을 반복하지 않고, [2-4. 응답 상태 코드 및 오류 처리](#2-4-응답-상태-코드-및-오류-처리)에서 공통 형식과 엔드포인트별 상태 코드를 정의한다.
+- 오류 응답은 엔드포인트마다 JSON을 반복하지 않고, [2-5. 응답 상태 코드 및 오류 처리](#2-5-응답-상태-코드-및-오류-처리)에서 공통 형식과 엔드포인트별 상태 코드를 정의한다.
+
+> 문서 색인 API는 접수만 확인하고 배경에서 처리하므로, 성공 시 `202 Accepted`와 빈 본문을 반환한다.
 
 
 ### 2-1. 대화 진입점 — `POST /api/v3/ai/converse`
@@ -49,8 +52,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 }
 ```
 
- 필드 | 타입 | 필수 | 설명 
- --- | --- | --- | --- 
+ 필드 | 타입 | 필수 | 설명
+ --- | --- | --- | ---
 `building_id` | integer | O | 문서를 검색하고 민원을 구분할 기준이 되는 **건물 ID**.
 `room_no` | string | O | 요청한 입주민 세대의 **호수**. 예: `301`, `A-301`.
 `resident_id` | string | O | 요청한 **입주민의 ID**.
@@ -112,7 +115,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `code` | string | O | 응답 결과 코드. 성공 시 `ai_response_success`, 실패 시 `ai_response_error`. <br> 실패는 [2-4 참고](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/%5BAI%5D-%EB%AA%A8%EB%8D%B8-API-%EC%84%A4%EA%B3%84/_edit#2-4-%EC%9D%91%EB%8B%B5-%EC%83%81%ED%83%9C-%EC%BD%94%EB%93%9C-%EB%B0%8F-%EC%98%A4%EB%A5%98-%EC%B2%98%EB%A6%AC). |
+| `code` | string | O | 응답 결과 코드. 성공 시 `ai_response_success`, 실패 시 `ai_response_error`. <br> 실패는 [2-5 참고](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/%5BAI%5D-%EB%AA%A8%EB%8D%B8-API-%EC%84%A4%EA%B3%84/_edit#2-5-%EC%9D%91%EB%8B%B5-%EC%83%81%ED%83%9C-%EC%BD%94%EB%93%9C-%EB%B0%8F-%EC%98%A4%EB%A5%98-%EC%B2%98%EB%A6%AC). |
 | `trace_id` | string | O | 요청의 `trace_id`와 같은 추적 ID. |
 | `data` | object | O | AI가 처리한 대화 결과. |
 | `data.route` | string | O | AI가 처리한 대화 종류: 민원(`complaint`), 질의(`knowledge`), 불확실(`clarify`). |
@@ -196,7 +199,83 @@ AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분�
 근거로 사용한 건물 문서·QA 해결 이력은 `citations`에 담고, 웹 검색 결과를 보조로 사용한 경우 해당 항목에 `url`을 추가해 출처를 구분한다. 가이드로 해결되지 않으면 민원 접수 흐름으로 전환하고, 질의 과정에서 파악한 내용은 `complaint_draft`로 이어받는다.
 
 
-### 2-2. 인사이트 생성 — `POST /api/v3/ai/insights/generate`
+### 2-2. 문서 색인·정리 — `POST /api/v3/ai/indexing/jobs`
+
+백엔드는 어떤 문서가 현재 유효한지 알고 있으므로, 문서 등록·수정·삭제 시 이 API를 호출한다. AI는 S3 원본 조회, OCR·파싱, 개인정보 치환, 정제, 청킹, 임베딩, Qdrant 적재를 수행한다.
+
+같은 엔드포인트를 요청 필드 조합에 따라 세 가지로 사용한다.
+
+| 요청 형태 | 보내는 필드 | 하는 일 | 호출 시점 |
+| --- | --- | --- | --- |
+| 색인만 | 문서 세 필드 | 문서 한 건을 색인 | 평소 문서 등록·수정 |
+| 색인 + 정리 | 문서 세 필드 + `valid_doc_ids` | 문서를 색인한 뒤 유효 목록 밖 문서를 정리 | 한 건물 동기화 배치의 마지막 문서 |
+| 정리만 | `valid_doc_ids` | 새 문서 없이 유효 목록 밖 문서만 정리 | 문서 삭제만 발생한 경우 |
+
+문서 세 필드는 `doc_id`, `title`, `file_key`이며, 셋은 함께 보내거나 모두 생략해야 한다. 문서 세 필드와 `valid_doc_ids` 중 적어도 하나는 필요하다.
+
+#### 1) 요청 예시
+
+**색인만**
+
+```json
+{
+  "building_id": 101,
+  "doc_id": "notice-001",
+  "title": "물탱크 청소 안내",
+  "file_key": "s3://zipsai-files/buildings/101/notice-001.pdf"
+}
+```
+
+**색인 + 정리**
+
+```json
+{
+  "building_id": 101,
+  "doc_id": "notice-002",
+  "title": "승강기 정기 점검 안내",
+  "file_key": "s3://zipsai-files/buildings/101/notice-002.pdf",
+  "valid_doc_ids": ["rule-2026", "notice-001", "notice-002"]
+}
+```
+
+**정리만**
+
+```json
+{
+  "building_id": 101,
+  "valid_doc_ids": ["rule-2026", "notice-001"]
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `building_id` | integer | O | 색인·정리 대상 건물 ID. Qdrant 검색과 삭제 범위를 건물 단위로 격리한다. |
+| `doc_id` | string | 묶음 | 문서 교체 단위. 같은 `building_id + doc_id`로 다시 요청하면 해당 문서의 기존 청크를 새 청크로 교체한다. 빈 문자열은 허용하지 않는다. |
+| `title` | string | 묶음 | 검색 결과의 출처로 표시할 문서 제목. |
+| `file_key` | string | 묶음 | S3 원본 위치. `s3://...`, S3 HTTPS URL, 객체 키를 받을 수 있다. 지원 형식은 PDF와 이미지(JPEG·PNG·TIFF·BMP·WEBP)다. |
+| `valid_doc_ids` | array<string> | 선택 | 해당 건물에서 **현재 유효한 문서 전체**의 `doc_id` 목록. 목록에 없는 문서의 Qdrant 청크를 삭제한다. 빈 배열은 허용하지 않는다. |
+
+> `valid_doc_ids`는 이번 배치에서 처리한 문서 목록이 아니라, 해당 건물에서 현재 유효한 문서의 전체 목록이다. 일부 목록을 보내면 목록에 빠진 정상 문서도 삭제될 수 있다.
+
+#### 2) 성공 응답 — `202 Accepted`
+
+```http
+HTTP/1.1 202 Accepted
+Content-Length: 0
+```
+
+`202`는 요청을 접수했다는 의미이며 색인 완료를 뜻하지 않는다. 응답 뒤 배경 작업에서 색인과 정리가 실행된다. V1에서는 작업 결과를 별도 조회하지 않으며, 실패 사유는 컨테이너 로그에 `doc_id`와 함께 기록한다.
+
+#### 3) 요청 검증
+
+| 요청 | 결과 |
+| --- | --- |
+| 문서 세 필드 중 일부만 전달 | `422 Unprocessable Entity` |
+| 문서 세 필드와 `valid_doc_ids`를 모두 생략 | `422 Unprocessable Entity` |
+| 빈 `doc_id`, 빈 `file_key`, 빈 `valid_doc_ids` | `422 Unprocessable Entity` |
+| 문자열 `building_id` | `422 Unprocessable Entity` |
+
+### 2-3. 인사이트 생성 — `POST /api/v3/ai/insights/generate`
 
 백엔드는 매일 `05:00 KST`에 최근 완료된 7일과 그 직전 7일의 민원을 구성하고, AI가 이를 기반으로 AI 인사이트를 생성한다.
 
@@ -298,7 +377,7 @@ AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분�
 | `insights.evidence` | integer | O | 판단 근거가 된 원본 민원 ID 목록 |
 | `insights.suggested_follow_up` | string | O | 관리자가 확인할 다음 작업 제안 |
 
-### 2-3. 상태 확인 — `GET /health`
+### 2-4. 상태 확인 — `GET /health`
 
 #### 성공 응답 예시 — `200 OK`
 
@@ -321,7 +400,7 @@ AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분�
 
 `/health`는 대화 요청 전에 호출하는 API가 아니다. 로드밸런서와 모니터링이 AI와 Vector DB 의존성의 준비 상태를 확인하며, 준비되지 않은 경우 `503`을 반환한다.
 
-### 2-4. 응답 상태 코드 및 오류 처리
+### 2-5. 응답 상태 코드 및 오류 처리
 
 `200 OK`는 오류가 없는 성공 응답이므로 각 엔드포인트의 성공 응답 예시에 포함한다. 이 절에서는 오류 응답 상태 코드와 공통 오류 형식을 정의한다.
 
@@ -343,6 +422,7 @@ AI는 민원 원문을 자유로운 유형명으로 분류하지 않는다. 분�
 상태 코드 | 설명 | 오류 코드 | 엔드포인트 | 예시
 -- | -- | -- | -- | --
 `400` | 요청에 꼭 필요한 값이 없거나 JSON 형식이 깨진 경우 | `MISSING_REQUIRED_FIELD` | `/converse` <br> `/insights/generate` | `building_id`·`trace_id` 누락 <br> 텍스트와 이미지가 모두 없는 메시지 <br> `periods` 또는 `data_as_of` 누락
+`422` | 요청 형식은 맞지만 필드 조합 또는 값이 계약을 만족하지 않는 경우 | `VALIDATION_ERROR` | `/indexing/jobs` | 문서 세 필드 일부만 전달 <br> 빈 `doc_id`·`file_key`·`valid_doc_ids` <br> 문서와 유효 목록을 모두 생략
 `429` | 외부 모델 제공자의 호출 한도를 초과한 경우 | `MODEL_RATE_LIMITED` | `/converse` <br> `/insights/generate` | 입주민 대화가 동시에 몰림 <br> 여러 건물의 인사이트 배치가 한꺼번에 실행됨
 `500` | AI Service 내부 코드에서 처리 중 예외가 발생한 경우 | `INTERNAL_SERVER_ERROR` | `/converse` <br> `/insights/generate` | 프롬프트·대화 이력 조립 실패 <br> 모델 응답을 서비스 응답 형식으로 변환하다 오류 발생
 `502` | 외부 모델·검색 도구가 잘못된 응답 또는 오류 응답을 보낸 경우 | `MODEL_UPSTREAM_ERROR` | `/converse` <br> `/insights/generate` | 모델이 JSON 대신 일반 문장을 반환 <br> 모델 제공자가 5xx 오류 응답을 반환 <br> 검색 도구가 유효하지 않은 결과를 반환
@@ -373,12 +453,15 @@ flowchart LR
     AGENT["AI Agent<br/>의도 분기 · 대화 흐름"]
     CI["Complaint Intelligence<br/>텍스트 · 사진 분석"]
     KR["Knowledge Retrieval<br/>RAG · 근거 반환"]
-    INSIGHT_API["② POST /api/v3/ai/insights/generate<br/>정기 인사이트 API"]
+    INDEX_API["② POST /api/v3/ai/indexing/jobs<br/>문서 색인·정리 API"]
+    INDEXING["Document Indexing<br/>파싱 · 마스킹 · 청킹 · 임베딩 · 적재"]
+    INSIGHT_API["③ POST /api/v3/ai/insights/generate<br/>정기 인사이트 API"]
     IA["Insight Analyzer<br/>공통 이슈 후보 생성"]
 
     CONVERSE --> AGENT
     AGENT --> CI
     AGENT --> KR
+    INDEX_API --> INDEXING
     INSIGHT_API --> IA
   end
 
@@ -388,13 +471,15 @@ flowchart LR
 
   FE -->|대화 요청| BE
   BE -->|① 동기 호출| CONVERSE
+  BE -->|② 비동기 색인·정리 요청| INDEX_API
   KR -->|문서 검색| VDB
+  INDEXING -->|문서 청크 적재·정리| VDB
   AGENT -->|답변 · 근거 · 민원 초안| BE
   BE -->|사용자 접수 확인 후 저장| RDB
 
   SCHED -->|05:00 KST 배치 시작| BE
   RDB -->|최근/이전 7일 · 해결 이력 조회| BE
-  BE -->|② 변화가 있을 때만 호출| INSIGHT_API
+  BE -->|③ 변화가 있을 때만 호출| INSIGHT_API
   IA -->|후보 · 근거 ID| BE
   BE -->|검증 후 저장| SNAP
   SNAP -->|최신 결과 조회| BE
@@ -406,9 +491,9 @@ flowchart LR
   classDef data fill:#DCFCE7,stroke:#16A34A,stroke-width:1.5px,color:#14532D;
   classDef trigger fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
 
-  class CONVERSE,INSIGHT_API endpoint;
+  class CONVERSE,INDEX_API,INSIGHT_API endpoint;
   class BE backend;
-  class AGENT,CI,KR,IA module;
+  class AGENT,CI,KR,INDEXING,IA module;
   class RDB,SNAP,VDB data;
   class FE,SCHED trigger;
 
@@ -495,9 +580,33 @@ HTTP/1.1 200 OK
 }
 ```
 
-### 4-2. 정기 인사이트 생성
+### 4-2. 건물 문서 색인·정리
 
-스케줄러는 매일 `05:00 KST`에 배치를 시작한다. 
+백엔드는 문서마다 한 번씩 요청한다. 새·수정 문서가 여러 건이면 마지막 문서 요청에 `valid_doc_ids`를 함께 보내 정리를 수행한다. 새 문서 없이 삭제만 발생한 경우에는 `valid_doc_ids`만 보낸다.
+
+```http
+POST /api/v3/ai/indexing/jobs
+Content-Type: application/json
+```
+
+```json
+{
+  "building_id": 101,
+  "doc_id": "notice-002",
+  "title": "승강기 정기 점검 안내",
+  "file_key": "s3://zipsai-files/buildings/101/notice-002.pdf",
+  "valid_doc_ids": ["rule-2026", "notice-001", "notice-002"]
+}
+```
+
+```http
+HTTP/1.1 202 Accepted
+Content-Length: 0
+```
+
+### 4-3. 정기 인사이트 생성
+
+스케줄러는 매일 `05:00 KST`에 배치를 시작한다.
 
 ```http
 POST /api/v3/ai/insights/generate
@@ -577,6 +686,8 @@ HTTP/1.1 200 OK
 | 인사이트 | 두 기간의 민원이 모두 비어 있으면 백엔드는 AI API를 호출하지 않음 |
 | 인사이트 | 반환된 `evidence`가 요청의 기간별 `complaint_id` 밖의 ID를 포함하면 검증 실패 |
 | 인사이트 | `certainty`가 `REQUIRES_VERIFICATION`이 아니면 검증 실패 |
+| 문서 색인 | 문서 세 필드는 모두 전달하거나 모두 생략해야 함 |
+| 문서 정리 | `valid_doc_ids`는 해당 건물의 현재 유효 문서 전체 목록이며, 빈 배열이면 실패 |
 | 상태 확인 | 모델 또는 Vector DB가 준비되지 않으면 `/health`는 `503` |
 
 > 위 호출·응답은 설계 계약 예시다. 모델명·프롬프트 버전 등 구현 세부값은 관측 정보이며, 요청·응답 필드의 의미를 바꾸지 않는다.
