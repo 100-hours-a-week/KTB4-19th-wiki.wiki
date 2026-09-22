@@ -94,7 +94,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
     "next_complaint_state": null,
     "reply": "A동 3층 욕실의 온수 문제로 민원을 접수할까요?",
     "result": {
-      "draft_patch": {
+      "complaint_draft": {
         "issue_type": "water_supply",
         "location": "A동 3층 욕실",
         "symptom": "온수가 나오지 않음"
@@ -122,8 +122,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.complaint_intent` | string(nullable) | O | 민원 경로에서 파악한 사용자 목적: 해결 가이드(`guide`), 민원 접수(`register`), 가이드인지 접수인지 불확실(`unknown`). 민원 경로가 아니면 `null`. |
 | `data.next_complaint_state` | string(nullable) | O | 다음 민원 상태. `collecting`, `guiding`, `clarifying` 중 하나이며, 질의·불확실 경로 또는 AI 처리가 끝난 경우 `null`. |
 | `data.reply` | string | O | 화면에 보여줄 AI 답변. |
-| `data.result` | object | O | 경로별 결과. <br>민원은 `draft_patch`, `missing_fields`, `image_analysis`를 사용하고 해결 가이드에 근거가 있으면 `citations`를 함께 사용한다. 질의는 `citations`, `has_sufficient_evidence`를 사용하며, 질의 근거가 부족하면 `qa_card_draft`를 함께 반환한다. |
-| `data.result.draft_patch` | object(nullable) | O | 민원 경로에서 이번 응답으로 새로 추출하거나 변경한 민원 초안 필드. 변경 사항이 없거나 민원 경로가 아니면 `null`. |
+| `data.result` | object | O | 경로별 결과. <br>민원은 `complaint_draft`, `missing_fields`, `image_analysis`를 사용하고 해결 가이드에 근거가 있으면 `citations`를 함께 사용한다. 질의는 `citations`, `has_sufficient_evidence`를 사용하며, 질의 근거가 부족하면 `qa_card_draft`를 함께 반환한다. |
+| `data.result.complaint_draft` | object(nullable) | O | 민원 경로에서 이번 응답으로 새로 추출하거나 변경한 민원 초안 필드. 변경 사항이 없거나 민원 경로가 아니면 `null`. |
 | `data.result.qa_card_draft` | object(nullable) | O | 질의 근거가 부족할 때 관리자에게 전달할 QA 카드 초안. 그 외에는 `null`. |
 | `data.result.qa_card_draft.question` | string | X | 관리자에게 전달할 사용자 질문 원문. |
 | `data.result.missing_fields` | array<string> | O | 아직 부족한 민원 필드 목록. 허용값은 `location`, `symptom`. 없으면 `[]`. |
@@ -139,7 +139,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.meta.model` | string | O | 응답 생성에 사용한 모델명. |
 | `data.meta.timing_ms` | integer | O | AI 서버가 요청을 처리하는 데 걸린 전체 시간(ms). |
 
-> `draft_patch`는 `complaint_draft`와 같은 필드를 사용하며, 이번 응답에서 새로 추출되거나 변경된 필드만 포함한다. 생략한 필드는 기존 값을 유지하고, 명시적으로 `null`을 반환한 필드는 기존 값을 비운다.
+> `data.result.complaint_draft`는 요청의 `complaint_draft`에 이번 턴에서 추출한 값을 병합한 누적 민원 초안이다. 이번 턴에 값이 추출되지 않은 필드는 기존 값을 유지한다. 기존 값을 비우는 동작은 V1 범위에서 지원하지 않는다.
 
 AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 백엔드가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
 
@@ -159,7 +159,7 @@ AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사
     "next_complaint_state": null,
     "reply": "건물 문서에서 근거를 찾지 못해 답변드리기 어렵습니다. 질문을 관리자에게 전달해 두었습니다.",
     "result": {
-      "draft_patch": null,
+      "complaint_draft": null,
       "qa_card_draft": {
         "question": "엘리베이터 정기 점검 일정 문의"
       },
@@ -563,7 +563,7 @@ HTTP/1.1 200 OK
     "next_complaint_state": null,
     "reply": "분리수거는 화요일과 금요일 저녁 6시부터 9시까지입니다.",
     "result": {
-      "draft_patch": null,
+      "complaint_draft": null,
       "missing_fields": [],
       "citations": [
         {
