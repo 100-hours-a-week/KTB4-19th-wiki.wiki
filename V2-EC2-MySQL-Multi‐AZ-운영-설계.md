@@ -232,6 +232,6 @@ Failover 직후에는 새 Primary만 남아 다시 단일 장애 지점이 될 �
 
 | 구분 | 상태 |
 | --- | --- |
-| 확정 | EC2 MySQL Primary·Replica를 서로 다른 AZ에 배치, 비동기 복제, 운영자 승인 Failover, Replica를 장애 전환용으로 사용 |
-| 배포 전 확정 | Instance·EBS 사양, MySQL 설정값, Replica lag 경보 기준, 백업·로그 보존 기간, Endpoint 전환 방식, HikariCP 재시도 정책 |
+| 설계에서 확정 | EC2 MySQL Primary·Replica를 서로 다른 AZ에 배치, 비동기 복제, 운영자 승인 Failover, Replica를 장애 전환용으로 사용, Private DNS 기반 Endpoint 전환, 끊긴 Connection 재연결과 요청 ID 기반 쓰기 멱등 처리 |
+| 배포 전 검증·수치 확정 | 실제 Instance·EBS 시작 사양, MySQL 설정값, Replica lag 경보 기준, 전체 백업·Binary Log 보존 기간, DNS TTL·JVM DNS 캐시, HikariCP timeout·Pool 세부 값 |
 | 성장 뒤 검토 | Replica 조회 활용, 동기 수준 복제 또는 RDS Multi-AZ 전환, `building_id` 기반 Sharding |
