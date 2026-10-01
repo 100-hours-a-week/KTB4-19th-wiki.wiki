@@ -252,7 +252,7 @@ sequenceDiagram
     U->>T: 챗봇 질문 HTTP 요청
     T->>DB: 사용자 메시지 저장
     T->>AI: 답변 요청
-    Note over T,AI: DB Connection·Transaction 미보유
+    Note over T,AI: DB Connection 미보유
     AI-->>T: 완성된 답변
     T->>DB: AI 답변 저장
     T-->>C: 별도 Task 간 전달 경로로 새 답변 신호 전달 필요
