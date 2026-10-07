@@ -40,22 +40,39 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
   "resident_id": "linda",
   "conversation_id": "conv-001",
   "trace_id": "conv-001-001",
-  "current_route": null,
-  "current_complaint_state": null,
+  "current_route": "complaint",
+  "current_complaint_state": "collecting",
   "message": {
-    "message_id": "msg-001",
-    "text": "A동 3층 욕실인데 아침부터 온수가 안 나와요.",
-    "images": [
-      {
-        "attachmentId": 123,
-        "url": "https://s3.example.com/attachments/123.jpg",
-        "summary": null,
-        "ocrText": null
-      }
-    ]
+    "message_id": "msg-003",
+    "text": "A동 3층 욕실입니다.",
+    "images": []
   },
-  "conversation_history": [],
-  "complaint_draft": null
+  "conversation_history": [
+    {
+      "message_id": "msg-001",
+      "role": "user",
+      "text": "세탁기 밑으로 물이 새요.",
+      "images": [
+        {
+          "attachmentId": 123,
+          "summary": "세탁기 아래 바닥에 물이 고여 있음",
+          "ocrText": null
+        }
+      ]
+    },
+    {
+      "message_id": "msg-002",
+      "role": "assistant",
+      "text": "사진은 확인했습니다. 문제가 발생한 위치를 알려주세요."
+    }
+  ],
+  "complaint_draft": {
+    "issue_type": "leak",
+    "location": null,
+    "symptom": "세탁기 밑으로 물이 샘",
+    "occurred_at": null,
+    "attachmentIds": [123]
+  }
 }
 ```
 
@@ -73,13 +90,11 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 `message.images` | array<object> | O | 이번 메시지에 새로 첨부한 이미지 목록. 없으면 `[]`.
 `message.images[].attachmentId` | integer(Long) | O | 백엔드가 부여한 파일 고유 ID.
 `message.images[].url` | string | O | 백엔드가 전달한 이미지 접근 URL. AI가 VLM 분석에 사용한다.
-`message.images[].summary` | string(nullable) | X | 기존 분석 요약. 새 이미지이면 생략하거나 `null`.
-`message.images[].ocrText` | string(nullable) | X | 기존 OCR 결과. 새 이미지이면 생략하거나 `null`.
 `conversation_history` | array<object> | O | 이전 대화 목록. 오래된 메시지부터 정렬하며, 현재 `message`는 포함하지 않는다. 없으면 `[]`.
 `conversation_history[].message_id` | string | O | 이전 메시지의 ID.
 `conversation_history[].role` | string | O | 메시지 작성자. 사용자(`user`) 또는 AI(`assistant`).
 `conversation_history[].text` | string(nullable) | O | 이전 메시지의 텍스트. 이미지로만 구성되었다면 `null` 가능.
-`conversation_history[].images` | array<object> | O | 이전 메시지에 첨부된 이미지와 분석 맥락. 없으면 `[]`.
+`conversation_history[].images` | array<object> | X | 과거 user 메시지에 첨부된 이미지와 분석 맥락. assistant 메시지에는 사용하지 않는다.
 `conversation_history[].images[].attachmentId` | integer(Long) | O | 백엔드가 부여한 파일 고유 ID.
 `conversation_history[].images[].summary` | string(nullable) | O | 이미지 분석 요약. 없으면 `null`.
 `conversation_history[].images[].ocrText` | string(nullable) | O | 이미지에서 읽은 텍스트. 없으면 `null`.
@@ -88,10 +103,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 `complaint_draft.location` | string(nullable) | X | 현재까지 파악된 발생 위치. 모르면 `null`.
 `complaint_draft.symptom` | string(nullable) | X | 현재까지 파악된 불편 증상. 모르면 `null`.
 `complaint_draft.occurred_at` | string(nullable) | X | 불편이 발생하거나 발견된 시각. ISO 8601 형식으로 전달하며, 모르면 `null`.
-`complaint_draft.images` | array<object> | X | 민원 초안에 누적된 이미지 분석 정보. 없으면 `[]`.
-`complaint_draft.images[].attachmentId` | integer(Long) | O | 백엔드가 부여한 파일 고유 ID.
-`complaint_draft.images[].summary` | string(nullable) | O | 이미지 분석 요약.
-`complaint_draft.images[].ocrText` | string(nullable) | O | 이미지에서 읽은 텍스트.
+`complaint_draft.attachmentIds` | array<integer(Long)> | X | 현재 민원 초안에 연결된 이미지 ID 목록. 같은 민원 턴이 병합될 때 새 ID를 누적하고, 중복 ID는 한 번만 둔다.
 
 > `current_route`가 `complaint`가 아니면 `current_complaint_state`는 `null`이다. `current_route`가 `null`이면 `current_complaint_state`도 `null`이다.
 
@@ -109,33 +121,19 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
     "route": "complaint",
     "complaint_intent": "register",
     "next_complaint_state": null,
-    "reply": "A동 3층 욕실의 온수 문제로 민원을 접수할까요?",
+    "reply": "A동 3층 욕실의 누수 문제로 민원을 접수할까요?",
     "result": {
       "complaint_draft": {
-        "issue_type": "water_supply",
+        "issue_type": "leak",
         "location": "A동 3층 욕실",
-        "symptom": "온수가 나오지 않음",
-        "images": [
-          {
-            "attachmentId": 123,
-            "summary": "욕실 바닥에 물이 고여 있음",
-            "ocrText": null
-          }
-        ]
+        "symptom": "세탁기 밑으로 물이 샘",
+        "attachmentIds": [123]
       },
       "qa_card_draft": null,
       "missing_fields": [],
       "citations": [],
       "has_sufficient_evidence": null,
-      "image_analysis": {
-        "images": [
-          {
-            "attachmentId": 123,
-            "summary": "욕실 바닥에 물이 고여 있음",
-            "ocrText": null
-          }
-        ]
-      }
+      "image_analysis": null
     },
     "meta": {
       "model": "gpt-5-nano",
@@ -155,7 +153,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.next_complaint_state` | string(nullable) | O | 다음 민원 상태. `collecting`, `guiding`, `clarifying` 중 하나이며, 질의·불확실 경로 또는 AI 처리가 끝난 경우 `null`. |
 | `data.reply` | string | O | 화면에 보여줄 AI 답변. |
 | `data.result` | object | O | 경로별 결과. <br>민원은 `complaint_draft`, `missing_fields`, `image_analysis`를 사용하고 해결 가이드에 근거가 있으면 `citations`를 함께 사용한다. 질의는 `citations`, `has_sufficient_evidence`를 사용하며, 질의 근거가 부족하면 `qa_card_draft`를 함께 반환한다. |
-| `data.result.complaint_draft` | object(nullable) | O | 민원 경로에서 이번 응답으로 새로 추출하거나 변경한 민원 초안 필드. 변경 사항이 없거나 민원 경로가 아니면 `null`. |
+| `data.result.complaint_draft` | object(nullable) | O | 민원 경로에서 이번 응답으로 갱신한 민원 초안. `attachmentIds`는 현재 민원에 연결된 누적 ID 목록이며, 변경 사항이 없거나 민원 경로가 아니면 `null`. |
 | `data.result.qa_card_draft` | object(nullable) | O | 질의 근거가 부족할 때 관리자에게 전달할 QA 카드 초안. 그 외에는 `null`. |
 | `data.result.qa_card_draft.question` | string | X | 관리자에게 전달할 사용자 질문 원문. |
 | `data.result.missing_fields` | array<string> | O | 아직 부족한 민원 필드 목록. 허용값은 `location`, `symptom`. 없으면 `[]`. |
@@ -175,9 +173,9 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.meta.model` | string | O | 응답 생성에 사용한 모델명. |
 | `data.meta.timing_ms` | integer | O | AI 서버가 요청을 처리하는 데 걸린 전체 시간(ms). |
 
-> `data.result.complaint_draft`는 요청의 `complaint_draft`에 이번 턴에서 추출한 값을 병합한 누적 민원 초안이다. 이번 턴에 값이 추출되지 않은 필드는 기존 값을 유지한다. 기존 값을 비우는 동작은 V1 범위에서 지원하지 않는다.
+> `data.result.complaint_draft`는 요청의 `complaint_draft`에 이번 턴에서 추출한 값을 병합한 누적 민원 초안이다. 이번 턴에 값이 추출되지 않은 필드는 기존 값을 유지한다. `attachmentIds`는 해당 민원에 연결된 이미지 ID를 누적하며, 이미지 분석 상세는 초안에 복사하지 않고 user 메시지 history에 둔다. 기존 값을 비우는 동작은 V1 범위에서 지원하지 않는다.
 
-Intent는 입력과 관계없이 VLM으로 route를 분류한다. 이미지가 있으면 같은 호출에서 이미지별 `summary`, `ocrText`도 분석한다. 텍스트·이미지·대화 맥락으로 의도를 판단하며, 이미지 단독이고 사진을 요청한 맥락도 없으면 `clarify`로 보낸다. 이미지 요약만으로 질문이나 민원 의도를 추정하지 않는다. 분석 결과는 선택된 route에 전달한다. `complaint_draft.images`와 `conversation_history[].images`에는 `attachmentId`, `summary`, `ocrText`를 이어서 보존해 후속 턴에서 같은 이미지를 재분석하지 않는다.
+Intent는 입력과 관계없이 VLM으로 route를 분류한다. 이미지가 있으면 같은 호출에서 이미지별 `summary`, `ocrText`도 분석한다. 텍스트·이미지·대화 맥락으로 의도를 판단하며, 이미지 단독이고 사진을 요청한 맥락도 없으면 `clarify`로 보낸다. 이미지 요약만으로 질문이나 민원 의도를 추정하지 않는다. `image_analysis`는 이번 요청에서 새로 첨부된 이미지의 분석 결과다. BE는 결과를 해당 user 메시지의 history `images`에 저장하며, assistant history에는 `images`를 보내지 않는다. `complaint_draft.attachmentIds`에는 현재 민원에 연결된 ID를 누적하고, 이미지 요약과 OCR은 history에서 제공한다.
 
 AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사용자가 접수를 확정하면 백엔드가 민원을 저장하고 진행 중인 대화 상태를 종료한다.
 
