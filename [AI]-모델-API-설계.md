@@ -72,8 +72,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
     "location": null,
     "symptom": "세탁기 밑으로 물이 샘",
     "occurred_at": null,
-    "attachmentIds": [123],
-    "representative_attachment_id": null
+    "attachmentIds": [123]
   }
 }
 ```
@@ -107,7 +106,6 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 `complaint_draft.symptom` | string(nullable) | X | 현재까지 파악된 불편 증상. 모르면 `null`.
 `complaint_draft.occurred_at` | string(nullable) | X | 불편이 발생하거나 발견된 시각. ISO 8601 형식으로 전달하며, 모르면 `null`.
 `complaint_draft.attachmentIds` | array<integer(Long)> | X | 현재 민원 초안에 연결된 이미지 ID 목록. 같은 민원 턴이 병합될 때 새 ID를 누적하고, 중복 ID는 한 번만 둔다.
-`complaint_draft.representative_attachment_id` | integer(Long)(nullable) | X | 대표 이미지로 선택한 첨부 ID. 선택 전이거나 이미지가 없으면 `null`; 값이 있으면 `attachmentIds`에 포함되어야 한다.
 
 > `current_route`가 `complaint`가 아니면 `current_complaint_state`는 `null`이다. `current_route`가 `null`이면 `current_complaint_state`도 `null`이다.
 
@@ -161,7 +159,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.reply` | string | O | 화면에 보여줄 AI 답변. |
 | `data.result` | object | O | 경로별 결과. <br>민원은 `complaint_draft`, `missing_fields`, `image_analysis`를 사용하고 해결 가이드에 근거가 있으면 `citations`를 함께 사용한다. 질의는 `citations`, `has_sufficient_evidence`를 사용하며, 질의 근거가 부족하면 `qa_card_draft`를 함께 반환한다. |
 | `data.result.complaint_draft` | object(nullable) | O | 민원 경로에서 이번 응답으로 갱신한 민원 초안. `attachmentIds`는 현재 민원에 연결된 누적 ID 목록이며, 변경 사항이 없거나 민원 경로가 아니면 `null`. |
-| `data.result.complaint_draft.representative_attachment_id` | integer(Long)(nullable) | O | 대표 이미지로 선택한 첨부 ID. `missing_fields`가 비었을 때 대표 이미지 선택 로직이 값을 지정하며, 선택 전이거나 이미지가 없으면 `null`. 값이 있으면 `attachmentIds`에 포함되어야 한다. |
+| `data.result.complaint_draft.representative_attachment_id` | integer(Long)(nullable) | X | 민원 필수 항목이 모두 충족되어 `missing_fields`가 빈 배열인 응답에서 제공하는 대표 이미지 첨부 ID. 연결된 이미지가 없으면 `null`; 값이 있으면 `attachmentIds`에 포함되어야 한다. 요청에는 포함하지 않는다. |
 | `data.result.qa_card_draft` | object(nullable) | O | 질의 근거가 부족할 때 관리자에게 전달할 QA 카드 초안. 그 외에는 `null`. |
 | `data.result.qa_card_draft.question` | string | X | 관리자에게 전달할 사용자 질문 원문. |
 | `data.result.missing_fields` | array<string> | O | 아직 부족한 민원 필드 목록. 허용값은 `location`, `symptom`. 없으면 `[]`. |
@@ -181,7 +179,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.meta.model` | string | O | 응답 생성에 사용한 모델명. |
 | `data.meta.timing_ms` | integer | O | AI 서버가 요청을 처리하는 데 걸린 전체 시간(ms). |
 
-> `data.result.complaint_draft`는 요청의 `complaint_draft`에 이번 턴에서 추출한 값을 병합한 누적 민원 초안이다. 이번 턴에 값이 추출되지 않은 필드는 기존 값을 유지한다. `attachmentIds`는 해당 민원에 연결된 이미지 ID를 누적하며, `representative_attachment_id`는 `missing_fields`가 비었을 때 대표 이미지 선택 로직이 목록에서 하나를 지정한다. 이미지 분석 상세는 초안에 복사하지 않고 user 메시지 history에 둔다. 기존 값을 비우는 동작은 V1 범위에서 지원하지 않는다.
+> `data.result.complaint_draft`는 요청의 `complaint_draft`에 이번 턴에서 추출한 값을 병합한 누적 민원 초안이다. 이번 턴에 값이 추출되지 않은 필드는 기존 값을 유지한다. `attachmentIds`는 해당 민원에 연결된 이미지 ID를 누적하며, 요청에는 `representative_attachment_id`를 포함하지 않는다. 응답에서 `missing_fields`가 빈 배열이면 대표 이미지 선택 로직이 `attachmentIds` 중 하나를 지정한다. 이미지 분석 상세는 초안에 복사하지 않고 user 메시지 history에 둔다. 기존 값을 비우는 동작은 V1 범위에서 지원하지 않는다.
 
 Intent는 입력과 관계없이 VLM으로 route를 분류한다. 이미지가 있으면 같은 호출에서 이미지별 `summary`, `ocrText`도 분석한다. 텍스트·이미지·대화 맥락으로 의도를 판단하며, 이미지 단독이고 사진을 요청한 맥락도 없으면 `clarify`로 보낸다. 이미지 요약만으로 질문이나 민원 의도를 추정하지 않는다. `image_analysis`는 이번 요청에서 새로 첨부된 이미지의 분석 결과다. BE는 결과를 해당 user 메시지의 history `images`에 저장하며, assistant history에는 `images`를 보내지 않는다. `complaint_draft.attachmentIds`에는 현재 민원에 연결된 ID를 누적하고, 이미지 요약과 OCR은 history에서 제공한다.
 
