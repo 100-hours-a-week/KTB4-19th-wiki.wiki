@@ -39,7 +39,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
   "room_no": "301",
   "resident_id": "linda",
   "conversation_id": "conv-001",
-  "trace_id": "conv-001-001",
+  "turn_id": "35a907db-8699-428e-b95b-387feac515a4",
+  "trace_id": "e2dc059c-ddd9-4886-bf16-56504a9a38d2",
   "current_route": "complaint",
   "current_complaint_state": "collecting",
   "message": {
@@ -71,7 +72,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
     "location": null,
     "symptom": "세탁기 밑으로 물이 샘",
     "occurred_at": null,
-    "attachmentIds": [123]
+    "attachmentIds": [123],
+    "representative_attachment_id": null
   }
 }
 ```
@@ -82,7 +84,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 `room_no` | string | O | 요청한 입주민 세대의 **호수**. 예: `301`, `A-301`.
 `resident_id` | string | O | 요청한 **입주민의 ID**.
 `conversation_id` | string | O | 같은 대화와 진행 중인 민원 초안을 묶는 **대화방(채팅) ID**.
-`trace_id` | string | O | AI 요청-응답 호출을 로그에서 찾기 위한 ID. 요청 1개에 대한 응답 1개를 매칭한다.
+`turn_id` | string | O | AI가 이번 메시지를 판별하는 **턴 ID**. 응답에도 같은 값을 반환해 요청과 응답을 매칭한다.
+`trace_id` | string | O | 이번 호출이 속한 **넓은 범위의 로그 추적 ID**. 여러 처리 구간의 로그를 연결하며 응답에도 같은 값을 반환한다.
 `current_route` | string(nullable) | O | 현재 대화 경로. 민원(`complaint`), 질의(`knowledge`), 불확실(`clarify`) 중 하나. <br>제일 처음 새로운 대화가 시작될 때는 `null`로 요청.
 `current_complaint_state` | string(nullable) | O | `current_route`가 `complaint`일 때의 현재 민원 상태. <br>- 민원 접수에 필요한 정보 수집(`collecting`).<br>- 민원 중 해결 가이드(`guiding`).<br>- 민원 중 불확실(`clarifying`). 그 외 경로에서는 모두 `null`.
 `message.message_id` | string | O | 이번 메시지의 ID. 같은 `conversation_id` 안에서 고유하며, 대화 중복 처리 방지에 사용.
@@ -104,6 +107,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 `complaint_draft.symptom` | string(nullable) | X | 현재까지 파악된 불편 증상. 모르면 `null`.
 `complaint_draft.occurred_at` | string(nullable) | X | 불편이 발생하거나 발견된 시각. ISO 8601 형식으로 전달하며, 모르면 `null`.
 `complaint_draft.attachmentIds` | array<integer(Long)> | X | 현재 민원 초안에 연결된 이미지 ID 목록. 같은 민원 턴이 병합될 때 새 ID를 누적하고, 중복 ID는 한 번만 둔다.
+`complaint_draft.representative_attachment_id` | integer(Long)(nullable) | X | 대표 이미지로 선택한 첨부 ID. 선택 전이거나 이미지가 없으면 `null`; 값이 있으면 `attachmentIds`에 포함되어야 한다.
 
 > `current_route`가 `complaint`가 아니면 `current_complaint_state`는 `null`이다. `current_route`가 `null`이면 `current_complaint_state`도 `null`이다.
 
@@ -116,7 +120,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 ```json
 {
   "code": "ai_response_success",
-  "trace_id": "conv-001-001",
+  "turn_id": "35a907db-8699-428e-b95b-387feac515a4",
+  "trace_id": "e2dc059c-ddd9-4886-bf16-56504a9a38d2",
   "data": {
     "route": "complaint",
     "complaint_intent": "register",
@@ -127,7 +132,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
         "issue_type": "leak",
         "location": "A동 3층 욕실",
         "symptom": "세탁기 밑으로 물이 샘",
-        "attachmentIds": [123]
+        "attachmentIds": [123],
+        "representative_attachment_id": 123
       },
       "qa_card_draft": null,
       "missing_fields": [],
@@ -146,7 +152,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | `code` | string | O | 응답 결과 코드. 성공 시 `ai_response_success`, 실패 시 `ai_response_error`. <br> 실패는 [2-5 참고](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/%5BAI%5D-%EB%AA%A8%EB%8D%B8-API-%EC%84%A4%EA%B3%84/_edit#2-5-%EC%9D%91%EB%8B%B5-%EC%83%81%ED%83%9C-%EC%BD%94%EB%93%9C-%EB%B0%8F-%EC%98%A4%EB%A5%98-%EC%B2%98%EB%A6%AC). |
-| `trace_id` | string | O | 요청의 `trace_id`와 같은 추적 ID. |
+| `turn_id` | string | O | 요청의 `turn_id`와 같은 AI 턴 ID. |
+| `trace_id` | string | O | 요청의 `trace_id`와 같은 로그 추적 ID. |
 | `data` | object | O | AI가 처리한 대화 결과. |
 | `data.route` | string | O | AI가 처리한 대화 종류: 민원(`complaint`), 질의(`knowledge`), 불확실(`clarify`). |
 | `data.complaint_intent` | string(nullable) | O | 민원 경로에서 파악한 사용자 목적: 해결 가이드(`guide`), 민원 접수(`register`), 가이드인지 접수인지 불확실(`unknown`). 민원 경로가 아니면 `null`. |
@@ -154,6 +161,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.reply` | string | O | 화면에 보여줄 AI 답변. |
 | `data.result` | object | O | 경로별 결과. <br>민원은 `complaint_draft`, `missing_fields`, `image_analysis`를 사용하고 해결 가이드에 근거가 있으면 `citations`를 함께 사용한다. 질의는 `citations`, `has_sufficient_evidence`를 사용하며, 질의 근거가 부족하면 `qa_card_draft`를 함께 반환한다. |
 | `data.result.complaint_draft` | object(nullable) | O | 민원 경로에서 이번 응답으로 갱신한 민원 초안. `attachmentIds`는 현재 민원에 연결된 누적 ID 목록이며, 변경 사항이 없거나 민원 경로가 아니면 `null`. |
+| `data.result.complaint_draft.representative_attachment_id` | integer(Long)(nullable) | O | 대표 이미지로 선택한 첨부 ID. `missing_fields`가 비었을 때 대표 이미지 선택 로직이 값을 지정하며, 선택 전이거나 이미지가 없으면 `null`. 값이 있으면 `attachmentIds`에 포함되어야 한다. |
 | `data.result.qa_card_draft` | object(nullable) | O | 질의 근거가 부족할 때 관리자에게 전달할 QA 카드 초안. 그 외에는 `null`. |
 | `data.result.qa_card_draft.question` | string | X | 관리자에게 전달할 사용자 질문 원문. |
 | `data.result.missing_fields` | array<string> | O | 아직 부족한 민원 필드 목록. 허용값은 `location`, `symptom`. 없으면 `[]`. |
@@ -173,7 +181,7 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.meta.model` | string | O | 응답 생성에 사용한 모델명. |
 | `data.meta.timing_ms` | integer | O | AI 서버가 요청을 처리하는 데 걸린 전체 시간(ms). |
 
-> `data.result.complaint_draft`는 요청의 `complaint_draft`에 이번 턴에서 추출한 값을 병합한 누적 민원 초안이다. 이번 턴에 값이 추출되지 않은 필드는 기존 값을 유지한다. `attachmentIds`는 해당 민원에 연결된 이미지 ID를 누적하며, 이미지 분석 상세는 초안에 복사하지 않고 user 메시지 history에 둔다. 기존 값을 비우는 동작은 V1 범위에서 지원하지 않는다.
+> `data.result.complaint_draft`는 요청의 `complaint_draft`에 이번 턴에서 추출한 값을 병합한 누적 민원 초안이다. 이번 턴에 값이 추출되지 않은 필드는 기존 값을 유지한다. `attachmentIds`는 해당 민원에 연결된 이미지 ID를 누적하며, `representative_attachment_id`는 `missing_fields`가 비었을 때 대표 이미지 선택 로직이 목록에서 하나를 지정한다. 이미지 분석 상세는 초안에 복사하지 않고 user 메시지 history에 둔다. 기존 값을 비우는 동작은 V1 범위에서 지원하지 않는다.
 
 Intent는 입력과 관계없이 VLM으로 route를 분류한다. 이미지가 있으면 같은 호출에서 이미지별 `summary`, `ocrText`도 분석한다. 텍스트·이미지·대화 맥락으로 의도를 판단하며, 이미지 단독이고 사진을 요청한 맥락도 없으면 `clarify`로 보낸다. 이미지 요약만으로 질문이나 민원 의도를 추정하지 않는다. `image_analysis`는 이번 요청에서 새로 첨부된 이미지의 분석 결과다. BE는 결과를 해당 user 메시지의 history `images`에 저장하며, assistant history에는 `images`를 보내지 않는다. `complaint_draft.attachmentIds`에는 현재 민원에 연결된 ID를 누적하고, 이미지 요약과 OCR은 history에서 제공한다.
 
@@ -188,7 +196,8 @@ AI는 민원 접수·상태 변경·알림 발송을 실행하지 않는다. 사
 ```json
 {
   "code": "ai_response_success",
-  "trace_id": "conv-002-005",
+  "turn_id": "35a907db-8699-428e-b95b-387feac515a4",
+  "trace_id": "e2dc059c-ddd9-4886-bf16-56504a9a38d2",
   "data": {
     "route": "knowledge",
     "complaint_intent": null,
@@ -440,24 +449,25 @@ Content-Length: 0
 
 `200 OK`는 오류가 없는 성공 응답이므로 각 엔드포인트의 성공 응답 예시에 포함한다. 이 절에서는 오류 응답 상태 코드와 공통 오류 형식을 정의한다.
 
-오류 발생 시 `trace_id`를 포함한 아래 공통 형식으로 응답한다. `retry_after_seconds`는 `429` 응답에서만 포함한다.
+오류 발생 시 `trace_id`를 포함한 아래 공통 형식으로 응답한다. `/converse`의 응답에는 요청과 같은 `turn_id`도 포함한다. `retry_after_seconds`는 `429` 응답에서만 포함한다.
 
 ```json
 {
   "message": "ai_response_error",
+  "turn_id": "35a907db-8699-428e-b95b-387feac515a4",
   "error": {
     "code": "MODEL_RATE_LIMITED",
     "detail": "모델 호출 한도를 초과했습니다.",
     "retryable": true,
     "retry_after_seconds": 30
   },
-  "trace_id": "conv-001-003"
+  "trace_id": "e2dc059c-ddd9-4886-bf16-56504a9a38d2"
 }
 ```
 
 상태 코드 | 설명 | 오류 코드 | 엔드포인트 | 예시
 -- | -- | -- | -- | --
-`400` | 요청에 꼭 필요한 값이 없거나 JSON 형식이 깨진 경우 | `MISSING_REQUIRED_FIELD` | `/converse` <br> `/insights/generate` | `building_id`·`trace_id` 누락 <br> 텍스트와 이미지가 모두 없는 메시지 <br> `periods` 또는 `data_as_of` 누락
+`400` | 요청에 꼭 필요한 값이 없거나 JSON 형식이 깨진 경우 | `MISSING_REQUIRED_FIELD` | `/converse` <br> `/insights/generate` | `/converse`: `building_id`·`turn_id`·`trace_id` 누락, 텍스트와 이미지가 모두 없는 메시지 <br> `/insights/generate`: `building_id`·`trace_id`·`periods`·`data_as_of` 누락
 `422` | 요청 형식은 맞지만 필드 조합 또는 값이 계약을 만족하지 않는 경우 | `VALIDATION_ERROR` | `/indexing/jobs` | 문서 세 필드 일부만 전달 <br> 빈 `doc_id`·`file_key`·`valid_doc_ids` <br> 문서와 유효 목록을 모두 생략
 `429` | 외부 모델 제공자의 호출 한도를 초과한 경우 | `MODEL_RATE_LIMITED` | `/converse` <br> `/insights/generate` | 입주민 대화가 동시에 몰림 <br> 여러 건물의 인사이트 배치가 한꺼번에 실행됨
 `500` | AI Service 내부 코드에서 처리 중 예외가 발생한 경우 | `INTERNAL_SERVER_ERROR` | `/converse` <br> `/insights/generate` | 프롬프트·대화 이력 조립 실패 <br> 모델 응답을 서비스 응답 형식으로 변환하다 오류 발생
@@ -566,7 +576,8 @@ Content-Type: application/json
 
 ```json
 {
-  "trace_id": "tr-20260903-002",
+  "turn_id": "35a907db-8699-428e-b95b-387feac515a4",
+  "trace_id": "e2dc059c-ddd9-4886-bf16-56504a9a38d2",
   "conversation_id": "conv-302-02",
   "building_id": 1,
   "current_route": null,
@@ -578,7 +589,7 @@ Content-Type: application/json
   "message": {
     "message_id": "msg-003",
     "text": "분리수거는 언제 해요?",
-    "images": [],
+    "images": []
   },
   "conversation_history": [],
   "complaint_draft": null
@@ -592,7 +603,8 @@ HTTP/1.1 200 OK
 ```json
 {
   "message": "ai_response_success",
-  "trace_id": "conv-002-002",
+  "turn_id": "35a907db-8699-428e-b95b-387feac515a4",
+  "trace_id": "e2dc059c-ddd9-4886-bf16-56504a9a38d2",
   "data": {
     "route": "knowledge",
     "requested_action": null,
@@ -717,7 +729,7 @@ HTTP/1.1 200 OK
 | --- | --- |
 | 대화 | `message`의 텍스트·이미지·버튼 입력 중 하나가 없으면 `400` |
 | 대화 | `current_route=null`인데 `complaint_state`가 있으면 `422` |
-| 대화 | 응답의 `trace_id`가 요청과 다르면 실패 |
+| 대화 | 응답의 `turn_id` 또는 `trace_id`가 요청과 다르면 실패 |
 | 인사이트 | 두 분석 기간의 길이가 다르거나 `created_at`이 `data_as_of`보다 미래면 `422` |
 | 인사이트 | 두 기간의 민원이 모두 비어 있으면 백엔드는 AI API를 호출하지 않음 |
 | 인사이트 | 반환된 `evidence`가 요청의 기간별 `complaint_id` 밖의 ID를 포함하면 검증 실패 |
