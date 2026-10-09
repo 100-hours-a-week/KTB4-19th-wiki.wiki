@@ -59,3 +59,64 @@ V3에서는 이를 개별 자동화에 맡기지 않는다. Kubernetes의 Namesp
 > **결정**
 >
 > ECS도 위 요구사항을 구현할 수 있다. 그러나 V3에서는 여러 팀·Application·환경의 운영 정책을 개별 AWS 설정과 자동화로 관리하지 않고, 클러스터 공통 규칙으로 적용하기 위해 Kubernetes를 도입한다.
+
+## 3. Kubernetes를 어떤 방식으로 운영할 것인가?
+
+Kubernetes 도입을 결정했으므로, 이제 Control Plane까지 직접 운영할지 AWS Managed Kubernetes인 EKS를 사용할지 판단한다. 이 선택은 Application의 Kubernetes 사용 방식보다, Cluster 자체의 장애·Upgrade·핵심 Add-on을 누가 책임지는지를 결정한다.
+
+> **결정**
+>
+> V3의 Kubernetes 운영 방식으로 **EKS**를 선택한다.
+>
+> AWS 환경에서 Control Plane 운영 부담을 줄이고, Platform 팀이 Application 배포·권한·자원 관리에 집중하기 위해서다.
+
+### 비교에 사용하는 현재 조건
+
+| 항목 | V3 조건 | 이번 판단에서의 의미 |
+| --- | --- | --- |
+| 서비스 환경 | AWS VPC, IAM, Load Balancer, Storage를 계속 사용 | AWS 서비스와의 연동을 직접 구성할지, EKS의 관리형 연동을 활용할지 비교 |
+| 운영 대상 | API, SSE, Worker, 정기 배치와 개발·스테이징·운영 환경 | Platform 팀은 여러 Application의 배포·권한·Node·자원 기준을 먼저 운영해야 함 |
+| 팀 구조 | 도메인 팀과 Platform 운영 역할이 분리 | kubeadm을 선택하면 기존 Platform 역할에 Control Plane·etcd·Upgrade 운영까지 추가됨 |
+| 예산 | 월 80만 원 | Cluster 비용뿐 아니라 Node·Storage·네트워크 비용을 함께 고려 |
+
+### kubeadm과 EKS 비교
+
+| 비교 항목 | kubeadm 직접 운영 | EKS |
+| --- | --- | --- |
+| Control Plane | API Server, Scheduler, Controller Manager, etcd를 직접 설치·고가용성 구성·복구 | AWS가 Control Plane의 가용성과 비정상 노드 교체를 관리 |
+| Upgrade·보안 패치 | Kubernetes 버전, 인증서, Control Plane 보안 패치를 직접 검증·적용 | EKS 지원 버전과 절차에 맞춰 Cluster Upgrade 수행 |
+| Worker Node | Node 생성·교체·패치·확장까지 직접 구성 | Node 운영은 여전히 필요하지만 Managed Node Group 등 AWS 관리 기능 활용 가능 |
+| CNI·핵심 Add-on | CNI, CoreDNS, kube-proxy, CSI Driver를 선택·설치·Upgrade·장애 대응 | Amazon VPC CNI, CoreDNS, kube-proxy 등 EKS Add-on을 통해 설치·업데이트 관리 가능 |
+| AWS 연동 | IAM, Load Balancer Controller, EBS·EFS CSI Driver 연동을 직접 구성 | AWS IAM·VPC·Load Balancer·Storage 연동에 맞는 관리형 구성 활용 가능 |
+| 비용 | EKS Cluster 사용료는 없지만 Control Plane EC2·etcd Storage·백업 비용과 운영 부담 발생 | Standard 지원 기준 Cluster당 시간당 0.10 USD가 추가되며, Node·Storage·네트워크 비용은 별도 발생 |
+| Platform 팀의 책임 | Application 운영 기준과 함께 Control Plane 장애·백업·복구까지 담당 | Application·Node·권한·배포 기준에 집중하고 Control Plane은 AWS가 담당 |
+| 제어 범위 | Control Plane과 CNI 구성을 폭넓게 직접 제어 | AWS 관리 범위와 EKS 지원 방식 안에서 운영 |
+
+### EKS 사용료는 무엇과 비교해야 하는가?
+
+kubeadm에는 EKS Cluster 사용료가 없지만, 운영 환경에서 Control Plane을 한 대만 두는 것은 비교 대상이 될 수 없다. 한 대가 장애 나면 새 Pod 배포·확장·복구가 불가능해지기 때문이다.
+
+고가용성 kubeadm을 구성하려면 etcd quorum을 유지할 수 있도록 여러 AZ에 3대 이상의 Control Plane을 두어야 한다.
+
+kubeadm Control Plane의 공식 최소 조건은 2 vCPU와 2 GiB RAM이다. `t3.small`이 이 조건에는 맞지만 여유가 없으므로, 이번 비교에서는 서울 리전 `t3.medium` 3대를 고가용성 Control Plane의 최소 비교 기준으로 사용한다.
+
+```text
+kubeadm 직접 운영
+- t3.medium Control Plane EC2 3대: 월 약 114 USD
+- Kubernetes API용 Load Balancer
+- Control Plane Storage·백업·복구
+- Upgrade·인증서·Add-on 장애 대응
+
+EKS
+- 월 약 72 USD의 Control Plane 사용료 (30일 기준 Cluster 1개)
+- AWS가 여러 AZ의 Control Plane 고가용성과 비정상 구성요소 교체를 관리
+- 우리 팀은 Worker Node와 Application 운영에 집중
+```
+
+`t3.medium` 3대의 약 114 USD는 EC2 비용만 계산한 값이다. 따라서 EKS의 월 사용료는 단순히 추가되는 비용이 아니라, 고가용성 Control Plane을 직접 구성·운영하는 비용과 책임을 AWS에 위임하는 비용이다. Worker Node, Storage, Load Balancer, 네트워크 비용은 두 방식 모두 별도로 발생한다.
+
+### 현재 V3 서비스에 대한 판단
+
+kubeadm은 Control Plane 구성과 CNI를 세밀하게 직접 제어해야 하거나, Control Plane 자체를 운영할 전담 역량을 확보한 경우에 적합하다. 반면 현재 V3의 Platform 운영 역할은 여러 팀의 배포, 권한, Node, Workload 기준을 정립하는 데 집중해야 한다.
+
+V3에서는 이미 Kubernetes 도입으로 새로운 운영 복잡성을 받아들인다. 이 상태에서 Control Plane 고가용성, etcd 백업·복구, 인증서·Upgrade, 핵심 Add-on 장애까지 직접 운영하면 Platform 팀의 책임 범위가 과도하게 넓어진다. AWS 환경을 계속 사용하고 월 80만 원 예산 안에서 운영해야 한다는 조건도 EKS에 더 적합하다.
