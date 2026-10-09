@@ -1,4 +1,4 @@
-# Kubernetes 도입 근거
+# Kubernetes 도입 및 운영 방식 결정
 
 > 이 문서는 V3에서 서비스·조직 성장에 따라 Kubernetes를 운영 플랫폼으로 도입하는 근거를 정리한다.
 
