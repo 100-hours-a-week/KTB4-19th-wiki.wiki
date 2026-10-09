@@ -90,13 +90,15 @@ Kubernetes 도입을 결정했으므로, 이제 Control Plane까지 직접 운�
 | AWS 연동 | IAM, Load Balancer Controller, EBS·EFS CSI Driver 연동을 직접 구성 | AWS IAM·VPC·Load Balancer·Storage 연동에 맞는 관리형 구성 활용 가능 |
 | 비용 | EKS Cluster 사용료는 없지만 Control Plane EC2·etcd Storage·백업 비용과 운영 부담 발생 | Standard 지원 기준 Cluster당 시간당 0.10 USD가 추가되며, Node·Storage·네트워크 비용은 별도 발생 |
 | Platform 팀의 책임 | Application 운영 기준과 함께 Control Plane 장애·백업·복구까지 담당 | Application·Node·권한·배포 기준에 집중하고 Control Plane은 AWS가 담당 |
-| 제어 범위 | Control Plane과 CNI 구성을 폭넓게 직접 제어 | AWS 관리 범위와 EKS 지원 방식 안에서 운영 |
+| 제어 범위 | API Server·etcd·CNI 등 Cluster 내부 구성을 직접 제어 | Application 리소스는 자유롭게 운영하고, Control Plane 내부 구성은 AWS 관리 범위 안에서 사용 |
+
+직접 운영에서 얻는 제어 범위는 API Server 옵션, etcd 구성·백업 방식, 핵심 네트워크 구성처럼 Kubernetes 자체를 조정하는 자유다. 반면 Deployment, Service, Namespace, RBAC, Helm, Argo CD, HPA처럼 V3에서 실제로 설계할 Application 운영 방식은 EKS에서도 동일하게 사용할 수 있다. V3에는 Control Plane 내부를 별도로 변경해야 하는 요구사항이 없으므로, 이 제어 범위보다 관리 부담을 줄이는 쪽을 선택한다.
 
 ### EKS 사용료는 무엇과 비교해야 하는가?
 
 kubeadm에는 EKS Cluster 사용료가 없지만, 운영 환경에서 Control Plane을 한 대만 두는 것은 비교 대상이 될 수 없다. 한 대가 장애 나면 새 Pod 배포·확장·복구가 불가능해지기 때문이다.
 
-고가용성 kubeadm을 구성하려면 etcd quorum을 유지할 수 있도록 여러 AZ에 3대 이상의 Control Plane을 두어야 한다.
+일반적인 kubeadm의 stacked etcd 구성에서는 Control Plane Node마다 etcd도 함께 실행한다. 따라서 한 Node 장애에도 etcd quorum을 유지하려면 여러 AZ에 Control Plane Node 3대를 둔다. 별도 etcd 구성 방식을 선택할 수도 있지만, 이 경우에도 etcd는 3대 이상으로 고가용성을 구성해야 한다.
 
 kubeadm Control Plane의 공식 최소 조건은 2 vCPU와 2 GiB RAM이다. `t3.small`이 이 조건에는 맞지만 여유가 없으므로, 이번 비교에서는 서울 리전 `t3.medium` 3대를 고가용성 Control Plane의 최소 비교 기준으로 사용한다.
 
