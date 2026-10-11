@@ -110,8 +110,3 @@ kubeadm에 EKS Cluster 사용료는 없지만, Control Plane 한 대를 기준�
 
 따라서 EKS의 월 사용료는 단순히 추가되는 비용이 아니라, 고가용성 Control Plane을 직접 구성·운영하는 비용과 책임을 AWS에 위임하는 비용으로 본다.
 
-### 현재 V3 서비스에 대한 판단
-
-kubeadm은 Control Plane 구성과 CNI를 세밀하게 직접 제어해야 하거나, Control Plane 자체를 운영할 전담 역량을 확보한 경우에 적합하다. 반면 현재 V3의 Platform 운영 역할은 여러 팀의 배포, 권한, Node, Workload 기준을 정립하는 데 집중해야 한다.
-
-V3에서는 이미 Kubernetes 도입으로 새로운 운영 복잡성을 받아들인다. 이 상태에서 Control Plane 고가용성, etcd 백업·복구, 인증서·Upgrade, 핵심 Add-on 장애까지 직접 운영하면 Platform 팀의 책임 범위가 과도하게 넓어진다. AWS 환경을 계속 사용하고 월 80만 원 예산 안에서 운영해야 한다는 조건도 EKS에 더 적합하다.
