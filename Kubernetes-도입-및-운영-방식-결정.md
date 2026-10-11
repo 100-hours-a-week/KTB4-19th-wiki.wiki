@@ -96,26 +96,19 @@ Kubernetes 도입을 결정했으므로, 이제 Control Plane까지 직접 운�
 
 ### EKS 사용료는 무엇과 비교해야 하는가?
 
-kubeadm에는 EKS Cluster 사용료가 없지만, 운영 환경에서 Control Plane을 한 대만 두는 것은 비교 대상이 될 수 없다. 한 대가 장애 나면 새 Pod 배포·확장·복구가 불가능해지기 때문이다.
+kubeadm에 EKS Cluster 사용료는 없지만, Control Plane 한 대를 기준으로 비교할 수는 없다. 한 대가 장애 나면 새 Pod 배포·확장·복구 요청을 받을 수 없기 때문이다.
 
-일반적인 kubeadm의 stacked etcd 구성에서는 Control Plane Node마다 etcd도 함께 실행한다. 따라서 한 Node 장애에도 etcd quorum을 유지하려면 여러 AZ에 Control Plane Node 3대를 둔다. 별도 etcd 구성 방식을 선택할 수도 있지만, 이 경우에도 etcd는 3대 이상으로 고가용성을 구성해야 한다.
+일반적인 kubeadm의 stacked etcd 구성에서는 Control Plane Node마다 etcd가 함께 실행된다. 한 Node 장애에도 etcd quorum을 유지하려면 여러 AZ에 Control Plane Node 3대를 둬야 한다. 별도 etcd 구성을 선택하더라도 etcd는 3대 이상이 필요하다.
 
-kubeadm Control Plane의 공식 최소 조건은 2 vCPU와 2 GiB RAM이다. `t3.small`이 이 조건에는 맞지만 여유가 없으므로, 이번 비교에서는 서울 리전 `t3.medium` 3대를 고가용성 Control Plane의 최소 비교 기준으로 사용한다.
+| 비교 기준 | kubeadm 직접 운영 | EKS |
+| --- | --- | --- |
+| 고가용성 Control Plane | Control Plane Node 3대와 etcd 3대를 직접 구성 | AWS가 여러 AZ의 Control Plane 고가용성과 비정상 구성요소 교체를 관리 |
+| 월 Control Plane 비용 | `t3.medium` EC2 3대: 약 114 USD | Cluster 1개: 약 72 USD (30일 기준) |
+| 추가 구성·운영 | Kubernetes API용 Load Balancer, Storage·백업·복구, Upgrade·인증서·Add-on 장애 대응 | Worker Node와 Application 운영에 집중 |
 
-```text
-kubeadm 직접 운영
-- t3.medium Control Plane EC2 3대: 월 약 114 USD
-- Kubernetes API용 Load Balancer
-- Control Plane Storage·백업·복구
-- Upgrade·인증서·Add-on 장애 대응
+`t3.medium`은 kubeadm Control Plane의 공식 최소 조건인 2 vCPU·2 GiB RAM보다 여유가 있는 비교 기준이다. `t3.medium` 3대의 약 114 USD는 EC2 비용만 계산한 값이며, Worker Node·Storage·Load Balancer·네트워크 비용은 두 방식 모두 별도로 발생한다.
 
-EKS
-- 월 약 72 USD의 Control Plane 사용료 (30일 기준 Cluster 1개)
-- AWS가 여러 AZ의 Control Plane 고가용성과 비정상 구성요소 교체를 관리
-- 우리 팀은 Worker Node와 Application 운영에 집중
-```
-
-`t3.medium` 3대의 약 114 USD는 EC2 비용만 계산한 값이다. 따라서 EKS의 월 사용료는 단순히 추가되는 비용이 아니라, 고가용성 Control Plane을 직접 구성·운영하는 비용과 책임을 AWS에 위임하는 비용이다. Worker Node, Storage, Load Balancer, 네트워크 비용은 두 방식 모두 별도로 발생한다.
+따라서 EKS의 월 사용료는 단순히 추가되는 비용이 아니라, 고가용성 Control Plane을 직접 구성·운영하는 비용과 책임을 AWS에 위임하는 비용으로 본다.
 
 ### 현재 V3 서비스에 대한 판단
 
