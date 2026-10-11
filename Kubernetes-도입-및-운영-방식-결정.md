@@ -68,7 +68,7 @@ Kubernetes 도입을 결정했으므로, 이제 Control Plane까지 직접 운�
 >
 > V3의 Kubernetes 운영 방식으로 **EKS**를 선택한다.
 >
-> AWS 환경에서 Control Plane 운영 부담을 줄이고, Platform 팀이 Application 배포·권한·자원 관리에 집중하기 위해서다.
+> Control Plane 운영 부담을 AWS에 맡겨 Platform 팀이 Application·Node 운영 표준화에 집중하고, 고가용성 kubeadm 기준보다 Control Plane 비용도 낮출 수 있기 때문이다.
 
 ### 비교에 사용하는 현재 조건
 
@@ -109,4 +109,3 @@ kubeadm에 EKS Cluster 사용료는 없지만, Control Plane 한 대를 기준�
 `t3.medium`은 kubeadm Control Plane의 공식 최소 조건인 2 vCPU·2 GiB RAM보다 여유가 있는 비교 기준이다. `t3.medium` 3대의 약 114 USD는 EC2 비용만 계산한 값이며, Worker Node·Storage·Load Balancer·네트워크 비용은 두 방식 모두 별도로 발생한다.
 
 따라서 EKS의 월 사용료는 단순히 추가되는 비용이 아니라, 고가용성 Control Plane을 직접 구성·운영하는 비용과 책임을 AWS에 위임하는 비용으로 본다.
-
