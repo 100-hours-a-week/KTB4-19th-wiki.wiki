@@ -3,23 +3,26 @@
 **기준일: 2026-10-12**  
 이 문서는 공개 프로젝트 위키와 저장소의 코드·설계·평가 문서를 종합한다. 구현 상태는 저장소 코드를 우선하고, 설계 문서와 계획은 별도로 표시한다.
 
-## 한눈에 보는 AI 기능과 스택
+> 입주민의 민원 접수를 돕고, 건물 문서에 근거해 생활 질문에 답하는 AI. 근거가 부족한 질문은 관리자 확인으로 연결한다.
 
-| 버전 | 서비스 | AI 기능 | 하는 일 | 스택 키워드 | 실제 구성 | 현황 |
-|---|---|---|---|---|---|---|
-| V1 | 민원 접수 | 대화 분기 | 요청을 민원·건물 질의·<br>의도 확인으로 나눔 | Python · FastAPI ·<br>LangGraph · LLM | 외부 LLM 분류,<br>Python 경로 검증 | 구현 |
-| V1 | 민원 접수 | 초안 작성 | 대화에서 유형·위치·증상을 추출하고<br>빠진 정보를 확인 | LLM · Structured Output ·<br>Pydantic | GPT-5 nano, Pydantic,<br>Python 초안 병합·상태 검증 | 구현 |
-| V1→V2 | 민원 접수 | 사진 분석 | 시설 사진을 요약하고<br>이미지 속 문자를 판독 | VLM · OCR | GLM-5.3-Flash (OpenRouter),<br>이미지 검증·리사이즈, 요약·OCR | V1 구현,<br>V2 고도화 |
-| V2 | 민원 관리 | 긴급도 판단 | 위험과 피해 범위를 고려해<br>우선순위 판단 지원 | Rule-based Scoring ·<br>Python | 안전 위험·피해 진행·<br>시설 장애 기준 점수화 | 설계 문서 확인,<br>코드 구현 미확인 |
-| V1 | 생활 질의 | 건물 정보 답변 | 건물 문서 근거로 답변하고<br>출처를 제시 | RAG · Embedding ·<br>Vector DB · Hybrid Search | BGE-M3, Qdrant, 건물 필터,<br>dense+sparse, RRF, GPT-5 nano | 구현,<br>품질 baseline 측정 필요 |
-| V1 | 생활 질의 | 미답변 전달 | 모르는 질문을 관리자에게 전달하고<br>해결 내용을 지식화 | RAG · Human-in-the-loop ·<br>Knowledge Base | 근거 충분성 판정, QA 카드 초안,<br>관리자 답변 재색인 | AI 계약·색인 구조 구현,<br>전체 연동 확인 필요 |
-| V1 | 지식 관리 | 문서 색인 | PDF·이미지를 검색 가능한<br>건물 지식으로 변환 | Document Processing · OCR ·<br>Embedding · Vector DB | S3, Docling, RapidOCR,<br>정제·PII 마스킹, 청킹, BGE-M3, Qdrant | 구현,<br>표·텍스트 추출 개선 중 |
-| V2 | 대화 UX | 답변 스트리밍 | 생성 답변을 사용자에게<br>순차 전달 | LLM Streaming · SSE | SSE | V2 계획·계약 설계,<br>현재 코드 구현 미확인 |
-| V1→V2 | AI 품질 관리 | 품질 평가 | 민원·라우팅·사진·RAG의 품질과<br>실패 유형을 측정 | LLM Evaluation ·<br>Dataset · Metrics | 골든셋, 실행·채점기,<br>지표별 baseline 비교 | 코드·합성 데이터 보유,<br>검수·실측 필요 |
-| V1→V2 | AI 운영 | 관측/성능 분석 | 호출 지연·모델 사용량과<br>단계별 병목을 추적 | Observability ·<br>Logging · Tracing | 구조화 로그, `trace_id`,<br>Langfuse | 코드 구현,<br>운영 지표 지속 확인 필요 |
-| V3 | AI인사이트 | 패턴 분석 | 반복·증가 민원을 찾아<br>관리 판단을 지원 | Data Analysis · Statistics ·<br>Classification · Clustering · LLM | 기간별 통계, 분류·군집화 분석,<br>근거 민원 연결, LLM 설명 | 설계/API 문서에 있음,<br>제품 코드 미구현 |
-| V3 | 생활 질의 | 외부 검색 보조 | 내부 근거가 부족할 때<br>외부 자료를 보완 | Web Search ·<br>Search Engine | Web Search 구상,<br>SearXNG 후보 | 미구현 |
-| V2~V3 | AI 운영 | 모델 서빙 | 외부 모델 API 대안의<br>품질·지연·비용을 비교 | LLM Serving ·<br>GPU Inference | RunPod 후보,<br>Qwen 계열 후보 | 검토·실험 단계 |
+## AI 기능과 스택 한눈에 보기
+
+| 버전 | 서비스 | AI 기능 | 대표 스택 | 현황 |
+|---|---|---|---|---|
+| V1 | 민원 접수 | 대화 분기·민원 초안 | FastAPI, LangGraph, GPT-5 nano, Pydantic | 구현 |
+| V1→V2 | 민원 접수 | 사진 요약·OCR | VLM, OCR, GLM-5.3-Flash (OpenRouter) | V1 구현, V2 고도화 |
+| V2 | 민원 관리 | 긴급도 판단 | Rule-based scoring, Python | 설계 확인, 코드 구현 미확인 |
+| V1 | 생활 질의 | 건물 문서 질의·출처 제시 | RAG, BGE-M3, Qdrant, dense+sparse, RRF, GPT-5 nano | 구현, 품질 baseline 필요 |
+| V1 | 생활 질의 | 근거 부족 질문의 관리자 전달 | RAG, Human-in-the-loop, QA 지식 재색인 | AI 계약·색인 구현, 백엔드 전체 연동 확인 필요 |
+| V1 | 지식 관리 | 문서 색인 | S3, Docling, RapidOCR, PII 마스킹, 청킹, BGE-M3, Qdrant | 구현, 표·텍스트 추출 개선 중 |
+| V2 | 대화 UX | 답변 스트리밍 | LLM Streaming, SSE | 설계·계약 확인, 코드 구현 미확인 |
+| V2~V3 | 대화 UX·에이전트 | 도구 호출·진행 상태 스트리밍 | Agent Tool Calling, SSE | 추가 예정 |
+| V1→V2 | AI 운영 | 품질 평가 | 골든셋, 실행·채점기, 지표별 baseline | 코드·합성 데이터 보유, 검수·실측 필요 |
+| V1→V2 | AI 운영 | 로그·관측·성능 분석 | 구조화 로그, `trace_id`, Langfuse | 구현, 운영 지표 지속 확인 |
+| V2~V3 | AI 운영 | Serving·운영 체계 | 모델·배포 버전, 지연·비용·실패율 추적 | 평가와 연결해 확장 예정 |
+| V2~V3 | AI 운영 | 자체 모델 서빙 검토 | RunPod 후보, Qwen 계열 후보, GPU inference | 실험 계획, 현재 운영 구성 아님 |
+| V3 | 관리자 인사이트 | 통계·패턴 분석 | Data analysis, statistics, classification, clustering, LLM | 설계/API 문서에 있음, 제품 코드 미구현 · 공동 |
+| V3 | 생활 질의 | 외부 검색 보조 | Web Search, SearXNG 후보 | 미구현 |
 
 ## 앞으로 추가할 기능과 작업 축
 
@@ -27,7 +30,7 @@
 |---|---|---|---|
 | V2~V3 · Agent Tool Calling + Streaming | AI가 도구를 선택·호출하고 실행 상태와 결과를 스트리밍 | 기존 SSE를 바탕으로 허용 도구, 호출 계약, 오류·타임아웃, 이벤트 형식을 설계한다. 모델이 서비스 상태를 직접 바꾸지 않도록 도구 권한을 제한한다. | kaia |
 | V2~V3 · Serving·운영·로그·평가 | 모델 서빙부터 운영 관측과 품질 개선까지 연결 | 배포·모델 버전·지연·비용·실패율을 기록하고 평가 결과로 배포 전후 품질을 비교한다. 자체 서빙은 외부 API와 같은 기준으로 평가한다. | linda |
-| V3 · 인사이트·통계 | 반복 민원과 기간별 변화를 분석해 관리자 판단 지원 | 작은 범위로 통계 정의와 구현을 함께 진행한다. 코드/SQL로 수치를 계산하고, 기존 유형 분류와 민원 군집화 등 ML 분석 및 AI 기반 비즈니스 데이터 분석을 검토한다. 결과에는 근거 민원을 연결하고 AI는 검증된 통계 설명에 활용한다. | 공동 설계·구현 |
+| V3 · 인사이트·통계 | 반복 민원과 기간별 변화를 분석해 관리자 판단 지원 | 작은 범위로 통계 정의와 구현을 함께 진행한다. 코드/SQL로 수치를 계산하고, 기존 유형 분류와 민원 군집화 등 ML 분석 및 AI 기반 비즈니스 데이터 분석을 검토한다. 결과에는 근거 민원을 연결하고 AI는 검증된 통계 설명에 활용한다. | 공동 설계 |
 
 Agent Tool Calling과 Streaming은 범용 에이전트 확장을 목표로 하지 않는다. V2~V3에서 실제 서비스에 필요한 검색·통계 등 제한된 도구부터 연결하고, 답변 스트리밍과 도구 호출 이벤트 스트리밍을 단계적으로 확장한다. 도구 선택의 정확도와 실행 실패를 평가할 수 있게 설계한다.
 
