@@ -36,6 +36,12 @@ CI는 해당 브랜치의 코드를 이미지로 만들고, Argo CD는 그 브�
 
 V3에서는 여러 팀이 API, SSE, Worker, 정기 배치를 독립적으로 운영한다. ECS도 각 실행 단위를 나누고 환경별 설정과 배포 절차를 구성할 수 있다.
 
+> **결정**
+>
+> V3에서는 Kubernetes 기반 운영 플랫폼을 도입한다.
+>
+> 여러 팀과 Application, 개발·스테이징·운영 환경에 필요한 배포·권한·자원 정책을 클러스터 공통 규칙으로 관리하기 위해서다.
+
 | 운영 항목 | ECS 유지·개선 | V3의 Kubernetes 운영 방식 |
 | --- | --- | --- |
 | 실행 단위 | API·SSE는 ECS Service, 일회성 작업은 Run Task, 정기 작업은 EventBridge로 구성 | API·SSE는 Deployment, Worker는 Deployment 또는 Job, 정기 작업은 CronJob으로 정의 |
@@ -55,10 +61,6 @@ V3에서는 여러 팀이 API, SSE, Worker, 정기 배치를 독립적으로 운
 ECS에서는 이 기준을 위해 ECS Service, Task, EventBridge, IAM, Pipeline 등 여러 AWS 서비스와 별도 자동화를 조합해 팀별 운영 방식을 만들어야 한다.
 
 V3에서는 이를 개별 자동화에 맡기지 않는다. Kubernetes의 Namespace·RBAC으로 팀과 환경의 접근 경계를 나누고, Resource 설정과 Workload 정책으로 실행 단위별 자원 사용을 관리한다. Helm은 같은 Application의 배포 구조를 재사용하고 환경별 값만 분리하며, GitOps는 Git에서 검토된 배포 설정을 Argo CD가 반영하도록 만든다.
-
-> **결정**
->
-> ECS도 위 요구사항을 구현할 수 있다. 그러나 V3에서는 여러 팀·Application·환경의 운영 정책을 개별 AWS 설정과 자동화로 관리하지 않고, 클러스터 공통 규칙으로 적용하기 위해 Kubernetes를 도입한다.
 
 ## 3. Kubernetes를 어떤 방식으로 운영할 것인가?
 
@@ -93,6 +95,15 @@ Kubernetes 도입을 결정했으므로, 이제 Control Plane까지 직접 운�
 | 제어 범위 | API Server·etcd·CNI 등 Cluster 내부 구성을 직접 제어 | Application 리소스는 자유롭게 운영하고, Control Plane 내부 구성은 AWS 관리 범위 안에서 사용 |
 
 직접 운영에서 얻는 제어 범위는 API Server 옵션, etcd 구성·백업 방식, 핵심 네트워크 구성처럼 Kubernetes 자체를 조정하는 자유다. 반면 Deployment, Service, Namespace, RBAC, Helm, Argo CD, HPA처럼 V3에서 실제로 설계할 Application 운영 방식은 EKS에서도 동일하게 사용할 수 있다. V3에는 Control Plane 내부를 별도로 변경해야 하는 요구사항이 없으므로, 이 제어 범위보다 관리 부담을 줄이는 쪽을 선택한다.
+
+### 향후 kubeadm 재검토 조건
+
+V3에서는 서비스 규모가 커진다는 이유만으로 kubeadm 전환을 결정하지 않는다. EKS의 관리 범위를 넘어 Cluster 내부를 직접 통제해야 하는 요구와 이를 운영할 역량이 함께 생길 때만 다시 검토한다.
+
+- AWS 외 온프레미스 또는 다른 Cloud까지 같은 Kubernetes 운영 기준이 필요한 경우
+- API Server, etcd, CNI 등 Cluster 내부 구성을 EKS 지원 범위보다 깊게 변경해야 하는 경우
+- 다수 Cluster의 Control Plane을 자체 자동화·관측·복구 체계로 안정적으로 운영할 전담 역량이 확보된 경우
+- EKS 관리형 구성보다 직접 운영이 기술적·비용적으로 적합하다는 근거가 확인된 경우
 
 ### EKS 사용료는 무엇과 비교해야 하는가?
 
