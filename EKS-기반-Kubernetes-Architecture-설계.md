@@ -2,7 +2,7 @@
 
 앞 문서에서는 V3의 서비스·조직 성장에 따라 Kubernetes를 운영 플랫폼으로 도입하고, Control Plane 운영 부담을 줄이기 위해 EKS를 선택하였다.
 
-이 문서에서는 V2 구조에서 유지할 구성요소와 EKS로 이전할 실행 영역을 먼저 구분한다. 이후 개발·스테이징·운영 환경의 분리 범위를 정하고, 그 위에 EKS Cluster·네트워크·Application 구조를 순서대로 설계한다.
+이 문서에서는 V2 구조에서 유지할 구성요소와 EKS로 이전할 실행 영역을 먼저 구분한다. 이후 개발·스테이징·운영 환경의 분리 범위, EKS 네트워크 기반, Control Plane 운영 경계, Worker Node와 Application 구조를 순서대로 설계한다.
 
 ## 1. 전체 인프라·환경 구조
 
@@ -48,7 +48,7 @@ Namespace, RBAC, ResourceQuota, 전용 Node Group으로 환경 간 영향을 충
 - 운영 환경에 더 강한 접근 격리와 변경 승인 절차가 요구되는 경우
 - 추가 Cluster의 비용과 운영 부담을 감당할 Platform 운영 역량이 확보된 경우
 
-## 2. EKS Cluster·네트워크 기반 구조
+## 2. EKS 네트워크 기반 구조
 
 V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하였다. V3에서는 전국 서비스의 민원·AI·SSE 흐름이 하나의 AZ 장애로 모두 멈추지 않도록, 계속 처리해야 하는 실행·통신 경로를 두 AZ에 분산한다.
 
@@ -66,11 +66,54 @@ V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하�
 
 외부 사용자는 ALB에만 접근하며, Worker Node와 Pod는 Private Subnet에서 실행한다. 평상시 ALB는 두 AZ의 정상 Pod에 요청을 분산하고, 한 AZ 장애 시 남은 AZ의 Pod로만 요청을 전달한다. 필요한 Pod 수·Node 여유 용량은 이후 자원·확장 설계에서 결정한다.
 
+ALB는 두 개를 만들지 않는다. 하나의 AWS 관리형 ALB가 두 AZ에 연결되며, 두 AZ의 Pod를 Target으로 사용한다.
 
 > **결정**
 >
 > ALB는 두 AZ의 Public Subnet에 배치하고, EKS Worker Node와 Application Pod는 두 AZ의 Private Subnet에 분산한다. 각 AZ에는 외부 통신을 위한 NAT Gateway를 하나씩 둔다.
 
-### 다음 판단
+### 다음 단계
 
-위 배치 원칙 위에서 Pod를 실행할 Worker Node를 어떤 방식으로 운영할지 비교한다. 이후 Pod 네트워크와 핵심 Add-on, ALB에서 Kubernetes Application으로 요청을 전달하는 방식을 설계한다.
+네트워크 기반을 정했으므로, 다음으로 EKS가 Control Plane에서 관리하는 범위와 V3 Platform 팀이 계속 결정해야 하는 운영 범위를 구분한다.
+
+## 3. EKS Control Plane 운영 경계
+
+EKS를 선택함으로써 API Server, Scheduler, Controller Manager, etcd의 실행·고가용성·장애 구성요소 교체는 AWS가 관리한다. 따라서 V3에서는 Control Plane Node 수나 etcd quorum을 직접 구성하지 않는다.
+
+그러나 Cluster를 사용하는 방식까지 AWS가 결정해 주는 것은 아니다. Platform 팀은 EKS가 제공하는 관리형 Control Plane을 어떤 접근 경로와 변경 원칙으로 운영할지 정해야 한다. 이 절에서는 그 운영 경계를 하나씩 확인하고 결정한다.
+
+### Kubernetes API Endpoint 접근 방식
+
+EKS는 Kubernetes API Endpoint를 인터넷에 공개하거나 VPC 내부에서만 접근하도록 구성할 수 있다. Public Endpoint를 열고 허용 CIDR, IAM, Kubernetes RBAC으로 접근을 제한할 수도 있다. 그러나 V3에서는 팀과 운영자가 늘어난 상황을 전제로 한다.
+
+이때 운영자·재택 환경·외부 CI의 공인 IP를 Public Endpoint 허용 목록으로 계속 관리하면 변경 대상이 늘어난다. 허용 CIDR을 넓게 열거나 불필요한 주체에 직접 Cluster 접근 권한을 주는 실수도 발생할 수 있다. 일반 도메인 팀의 배포는 Git PR과 Argo CD로 처리할 수 있으므로, 모든 팀원이 Kubernetes API에 직접 접근할 이유도 없다.
+
+| 접근 주체 | V3 접근 방식 | Kubernetes API 직접 접근 |
+| --- | --- | --- |
+| 입주민 서비스·건물 운영·AI 팀 | Application Repository의 Git PR로 변경 요청 | 하지 않음. Argo CD가 검토된 선언 상태를 반영 |
+| CI | 이미지 생성·ECR Push·배포 설정 변경 | 하지 않음 |
+| Platform 운영자 | 개인 AWS CLI 인증 후 SSM 포트 포워딩 | 관리용 EC2를 경유해 Private Endpoint에 접근 |
+
+```text
+Platform 운영자 로컬 PC
+    │ 개인 AWS IAM 인증
+    │ SSM 포트 포워딩
+    ▼
+관리용 EC2 (Private Subnet, Public IP·SSH 22번 포트 없음)
+    │
+    ▼
+EKS Private Endpoint
+    │
+    ▼
+EKS Control Plane
+```
+
+Platform 운영자는 공용 계정을 사용하지 않는다. 각 운영자는 자신의 AWS 계정으로 CLI 인증을 수행하고, `platform-operator` IAM Group을 통해 관리용 EC2에 SSM 세션을 열 권한을 받는다. 이후 EKS Access Entry와 Kubernetes RBAC은 해당 운영자가 Cluster 안에서 수행할 수 있는 조회·변경 범위를 별도로 제한한다.
+
+> **결정**
+>
+> EKS Kubernetes API Endpoint는 Private Endpoint만 활성화하고 Public Endpoint는 비활성화한다.
+>
+> 일반 배포는 GitOps로 처리하며, 직접 Cluster 접근은 Platform 운영자에게만 허용한다. 운영자는 개인 IAM 인증과 SSM 포트 포워딩을 통해 VPC 내부의 관리용 EC2를 경유하여 `kubectl`을 사용한다.
+
+이 선택으로 Public API의 인터넷 노출과 허용 CIDR 관리 부담을 없앤다. 대신 관리용 EC2, SSM 권한, 로컬 포트 포워딩 구성을 운영해야 하며, 이는 직접 Cluster 접근을 필요한 운영 역할로 한정하기 위한 비용으로 받아들인다.
