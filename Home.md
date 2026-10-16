@@ -93,7 +93,7 @@
 <br>
 
 ## 아키텍처 구조
-> <img width="1674" height="700" alt="image" src="https://github.com/user-attachments/assets/96f296f3-6cd2-4bf4-983d-357441c83070" />
+> <img width="1774" height="700" alt="image" src="https://github.com/user-attachments/assets/96f296f3-6cd2-4bf4-983d-357441c83070" />
 
 <br>
 
