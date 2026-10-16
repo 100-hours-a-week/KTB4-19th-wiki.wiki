@@ -95,6 +95,10 @@
 ## 아키텍처 구조
 > <img width="1774" height="700" alt="image" src="https://github.com/user-attachments/assets/96f296f3-6cd2-4bf4-983d-357441c83070" />
 
+
+<img width="891" height="490" alt="image" src="https://github.com/user-attachments/assets/6310362a-d598-4719-921f-e4b88207bac0" />
+
+
 <br>
 
 ## API 명세서
