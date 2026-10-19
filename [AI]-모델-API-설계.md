@@ -131,7 +131,10 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
         "location": "A동 3층 욕실",
         "symptom": "세탁기 밑으로 물이 샘",
         "attachmentIds": [123],
-        "representative_attachment_id": 123
+        "representative_attachment_id": 123,
+        "urgency_score": 80,
+        "is_urgent": true,
+        "urgency_version": "urgency-llm-v1-phase0"
       },
       "qa_card_draft": null,
       "missing_fields": [],
@@ -160,6 +163,9 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.result` | object | O | 경로별 결과. <br>민원은 `complaint_draft`, `missing_fields`, `image_analysis`를 사용하고 해결 가이드에 근거가 있으면 `citations`를 함께 사용한다. 질의는 `citations`, `has_sufficient_evidence`를 사용하며, 질의 근거가 부족하면 `qa_card_draft`를 함께 반환한다. |
 | `data.result.complaint_draft` | object(nullable) | O | 민원 경로에서 이번 응답으로 갱신한 민원 초안. `attachmentIds`는 현재 민원에 연결된 누적 ID 목록이며, 변경 사항이 없거나 민원 경로가 아니면 `null`. |
 | `data.result.complaint_draft.representative_attachment_id` | integer(Long)(nullable) | X | 민원 필수 항목이 모두 충족되어 `missing_fields`가 빈 배열인 응답에서 제공하는 대표 이미지 첨부 ID. 연결된 이미지가 없으면 `null`; 값이 있으면 `attachmentIds`에 포함되어야 한다. 요청에는 포함하지 않는다. |
+| `data.result.complaint_draft.urgency_score` | integer(nullable) | X | 접수 시점 사실 기반 상대적 검토 우선도 지수(0~100). 위해 발생 확률이나 법정 대응시간이 아니며, 자동 출동·SLA·접수 거절에 사용하지 않는다. 민원 필수 항목이 모두 충족된 응답에서만 채워지고, 근거 추출에 실패하면 `null`(미채점 — `false`로 대체하지 않는다). 요청에는 포함하지 않는다. |
+| `data.result.complaint_draft.is_urgent` | boolean(nullable) | X | `urgency_score` 기반 긴급 여부 판정. `urgency_score`가 `null`이면 함께 `null`. 요청에는 포함하지 않는다. |
+| `data.result.complaint_draft.urgency_version` | string(nullable) | X | 긴급도 산정에 쓰인 근거 추출 모델/프롬프트·점수 공식·임계값 조합의 버전. 공식이 바뀌면 값이 바뀌므로 버전이 다른 점수는 그대로 비교하지 않는다. `urgency_score`가 `null`이어도 값이 채워질 수 있다. 요청에는 포함하지 않는다. |
 | `data.result.qa_card_draft` | object(nullable) | O | 질의 근거가 부족할 때 관리자에게 전달할 QA 카드 초안. 그 외에는 `null`. |
 | `data.result.qa_card_draft.question` | string | X | 관리자에게 전달할 사용자 질문 원문. |
 | `data.result.missing_fields` | array<string> | O | 아직 부족한 민원 필드 목록. 허용값은 `location`, `symptom`. 없으면 `[]`. |
@@ -180,6 +186,8 @@ AI는 근거 기반 응답과 분석 결과만 반환한다. 민원 저장, 상�
 | `data.meta.timing_ms` | integer | O | AI 서버가 요청을 처리하는 데 걸린 전체 시간(ms). |
 
 > `data.result.complaint_draft`는 요청의 `complaint_draft`에 이번 턴에서 추출한 값을 병합한 누적 민원 초안이다. 이번 턴에 값이 추출되지 않은 필드는 기존 값을 유지한다. `attachmentIds`는 해당 민원에 연결된 이미지 ID를 누적하며, 요청에는 `representative_attachment_id`를 포함하지 않는다. 응답에서 `missing_fields`가 빈 배열이면 대표 이미지 선택 로직이 `attachmentIds` 중 하나를 지정한다. 이미지 분석 상세는 초안에 복사하지 않고 user 메시지 history에 둔다. 기존 값을 비우는 동작은 V1 범위에서 지원하지 않는다.
+
+> 긴급도 3필드(`urgency_score`, `is_urgent`, `urgency_version`)는 현재 **Phase 0(shadow 평가) 단계**다. AI는 값을 계산해 항상 응답에 포함하지만, `[긴급]` 같은 공식 화면 표시나 인사이트 집계로 쓰려면 담당자 라벨 기준·임계값·누락률·null 처리 UI가 먼저 확정돼야 한다. `is_urgent`는 `urgency_score`에서 파생된 값이므로 임계값 재구현 없이 그대로 사용하고, `urgency_score`는 검증·디버깅용 보조 수치로만 노출을 권장한다. 공식·임계값이 바뀌면 `urgency_version`도 함께 바뀌므로, 버전이 다른 값은 그대로 비교하거나 합산하지 않는다.
 
 Intent는 입력과 관계없이 VLM으로 route를 분류한다. 이미지가 있으면 같은 호출에서 이미지별 `summary`, `ocrText`도 분석한다. 텍스트·이미지·대화 맥락으로 의도를 판단하며, 이미지 단독이고 사진을 요청한 맥락도 없으면 `clarify`로 보낸다. 이미지 요약만으로 질문이나 민원 의도를 추정하지 않는다. `image_analysis`는 이번 요청에서 새로 첨부된 이미지의 분석 결과다. BE는 결과를 해당 user 메시지의 history `images`에 저장하며, assistant history에는 `images`를 보내지 않는다. `complaint_draft.attachmentIds`에는 현재 민원에 연결된 ID를 누적하고, 이미지 요약과 OCR은 history에서 제공한다.
 
