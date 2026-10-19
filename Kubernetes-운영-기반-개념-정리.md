@@ -1,8 +1,6 @@
 # Kubernetes 운영 기반 개념 정리
 
-이 문서는 V3 Kubernetes 설계 과정에서 확인한 기반 개념과 기술적 사실을 정리하는 참고 문서
-
-관련 설계 문서: [[EKS 기반 Kubernetes Architecture 설계]]
+이 문서는 V3 Kubernetes 설계 과정에서 확인한 기반 개념과 기술적 사실을 정리하는 참고 문서이다.
 
 ---
 
