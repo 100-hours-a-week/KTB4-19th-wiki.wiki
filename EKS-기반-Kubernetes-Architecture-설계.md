@@ -157,3 +157,19 @@ Self-managed Node Group은 EKS Control Plane을 사용하면서, Worker Node EC2
 Self-managed 방식은 Worker Node 자체를 세밀하게 제어해야 할 때 적합하다. 그러나 현재 V3에서 중요한 것은 Node 내부를 변경하는 것보다, API·SSE·Worker·배치의 서로 다른 실행 특성에 맞춰 안정적으로 Node를 운영하는 것이다.
 
 따라서 Self-managed 방식이 제공하는 제어 범위가 현재 요구사항에 필요한지는 Managed Node Group, Auto Mode, Fargate와 비교해 판단한다.
+
+### 4.2. Managed Node Group
+
+Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scaling Group을 만들고, EKS Optimized AMI 기반 Node의 생성·Cluster 등록·업데이트·종료 절차를 관리하는 방식이다.
+
+| 운영 항목 | EKS가 지원하는 범위 | Platform 팀이 결정할 범위 |
+| --- | --- | --- |
+| Node 생성·등록 | ASG 생성, EC2 생성, EKS Worker Node 등록 | 인스턴스 유형, Subnet·AZ, 최소·최대 Node 수 |
+| Node 업데이트 | 새 AMI Node 생성, 기존 Node Drain·교체 절차 | 업데이트 시작 시점, 최대 동시 교체 수, PDB·여유 용량 |
+| 장애 Node | 관리 기능 범위의 상태 확인·교체 절차 활용 | 장애 대응 기준과 Application 가용성 기준 |
+| Node 확장 | ASG의 Node 수 변경 기반 제공 | Pod 부족을 감지할 Cluster Autoscaler·Karpenter 등 확장 방식 선택 |
+| Pod 배치 | Node Group에 Label·Taint 설정 지원 | API·SSE·Worker·배치의 Node Group 분리와 배치 기준 |
+
+Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장하는 기능은 아니다. Pod가 Node 부족으로 Pending 상태가 되는 상황에 대응하려면 별도의 Node Auto Scaling 방식을 함께 선택해야 한다.
+
+V3는 자체 AMI·커널·GPU·특수 Node 초기화 요구사항이 없고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용할 수 있는 Managed Node Group은 V3의 유력한 후보로 본다.
