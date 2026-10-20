@@ -96,40 +96,36 @@ EKS를 선택함으로써 API Server, Scheduler, Controller Manager, etcd의 실
 >
 > EKS Kubernetes API Endpoint는 Private Endpoint만 사용한다.
 >
-> Platform 운영자는 Client VPN으로 VPC 내부의 EKS·운영 도구에 접근하고, 일반 배포는 GitOps와 Argo CD로 처리한다.
+> Platform 운영자는 SSM으로 Private Subnet의 관리용 EC2에 접속해 `kubectl`을 실행하고, 일반 배포는 GitOps와 Argo CD로 처리한다.
 >
-> 여러 운영자가 Private 운영 도구를 사용해야 하므로, Public API를 열거나 관리용 EC2 하나를 일상 운영의 경유지로 두지 않는다. SSM 관리용 EC2는 긴급·보조 경로로 유지한다.
+> 현재 운영 인원과 예산에서는 Client VPN Endpoint를 상시 운영하기보다, 관리용 EC2 한 대를 통한 제한된 관리 경로를 우선 사용한다.
 
 EKS는 Kubernetes API Endpoint를 인터넷에 공개하거나 VPC 내부에서만 접근하도록 구성할 수 있다. Public Endpoint를 열고 허용 CIDR, IAM, Kubernetes RBAC으로 접근을 제한할 수도 있다.
 
-그러나 V3에서는 Platform 운영자가 EKS 외에도 Grafana·로그·내부 운영 도구를 Private 경로로 사용해야 한다. 이때 운영자·재택 환경·외부 CI의 공인 IP를 Public Endpoint 허용 목록으로 계속 관리하면 변경 대상이 늘어난다. 허용 CIDR을 넓게 열거나 불필요한 주체에 직접 Cluster 접근 권한을 주는 실수도 발생할 수 있다. 일반 도메인 팀의 배포는 Git PR과 Argo CD로 처리할 수 있으므로, 모든 팀원이 Kubernetes API에 직접 접근할 이유도 없다.
+Public Endpoint를 열면 운영자·재택 환경·외부 CI의 공인 IP를 허용 목록으로 계속 관리해야 한다. 허용 CIDR을 넓게 열거나 불필요한 주체에 직접 Cluster 접근 권한을 주는 실수도 발생할 수 있다. 일반 도메인 팀의 배포는 Git PR과 Argo CD로 처리할 수 있으므로, 모든 팀원이 Kubernetes API에 직접 접근할 이유도 없다.
 
 | 접근 주체 | V3 접근 방식 | Kubernetes API 직접 접근 |
 | --- | --- | --- |
 | 입주민 서비스·건물 운영·AI 팀 | Application Repository의 Git PR로 변경 요청 | 하지 않음. Argo CD가 검토된 선언 상태를 반영 |
 | CI | 이미지 생성·ECR Push·배포 설정 변경 | 하지 않음 |
-| Platform 운영자 | 개인 조직 계정으로 Client VPN 연결 후 VPC 내부 운영 도구 접근 | EKS Access Entry와 Kubernetes RBAC 범위에서 허용 |
-| 긴급 운영 경로 | SSM으로 관리용 EC2에 접속 | VPN 장애·제한된 점검·자동화 작업에 사용 |
+| Platform 운영자 | 개인 IAM 계정으로 SSM Session Manager를 통해 관리용 EC2에 접속 | EKS Access Entry와 Kubernetes RBAC 범위에서 허용 |
 
 ```text
 Platform 운영자 로컬 PC
-    │ 개인 조직 계정 인증
+    │ 개인 IAM 계정 인증
     ▼
-AWS Client VPN
-    │ VPC 내부 접근
+SSM Session Manager
+    │ 관리 세션
     ▼
-Customer VPC
-    ├── EKS Private Endpoint → EKS Control Plane
-    ├── Grafana · 로그 · 내부 운영 도구
-    └── 필요한 Private 운영 리소스
-
-SSM 관리용 EC2 (Private Subnet, Public IP·SSH 22번 포트 없음)
-    └── 긴급 점검 · 자동화 · VPN 장애 시 보조 경로
+관리용 EC2 (Private Subnet, Public IP·SSH 22번 포트 없음)
+    │ `kubectl` · `helm` 등 관리 도구 실행
+    ▼
+EKS Private Endpoint → EKS Control Plane
 ```
 
-Platform 운영자는 공용 계정을 사용하지 않는다. Client VPN은 운영자의 개인 조직 계정으로 인증하며, VPN의 네트워크 접근 규칙과 EKS Access Entry·Kubernetes RBAC은 별도로 적용한다. 즉 VPN 연결은 VPC 내부 경로를 제공할 뿐이며, 각 운영자가 Cluster 안에서 수행할 수 있는 조회·변경 범위는 별도 권한으로 제한한다. Client VPN의 구체적인 인증 연동 방식과 역할별 권한은 이후 권한 설계에서 결정한다.
+관리용 EC2는 EKS 관리 도구를 실행하는 경유지일 뿐이다. Platform 운영자는 공용 계정을 사용하지 않고, 개인 IAM 계정의 SSM 접근 권한으로 관리 세션을 시작한다. 이후 Cluster 안에서 수행할 수 있는 조회·변경 범위는 EKS Access Entry와 Kubernetes RBAC으로 별도로 제한한다.
 
-이 선택으로 Public API의 인터넷 노출과 허용 CIDR 관리 부담을 없애고, 여러 Platform 운영자가 각자 VPC 내부 운영 도구를 사용할 수 있다. 대신 Client VPN Endpoint·접속 인증·라우팅·권한 규칙을 추가로 운영해야 한다. 관리용 EC2와 SSM은 일상 운영의 필수 경로가 아니라 긴급 점검·자동화·VPN 장애 상황을 위한 보조 경로로 유지한다.
+이 선택으로 Public API의 인터넷 노출과 Client VPN의 상시 Endpoint·연결 비용을 피한다. 대신 운영자는 관리용 EC2를 경유해야 하며, 여러 Private 운영 도구를 다수의 운영자가 일상적으로 사용하게 되면 Client VPN 도입을 다시 검토한다.
 
 ## 4. Worker Node 실행 방식 비교
 
