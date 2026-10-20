@@ -202,5 +202,3 @@ Bootstrap은 새 EC2를 EKS Worker Node로 만드는 초기화 과정이다.
 | Kubernetes API Endpoint | `kubelet`이 Control Plane API Server와 통신할 주소 |
 | CA 인증서 정보 | Node가 올바른 EKS API Server인지 TLS로 확인하는 정보 |
 | Node Label·Taint | 필요한 경우 Node의 용도와 Pod 배치 제한을 지정 |
-
-Node IAM Role은 Bootstrap 과정에서 생성되는 것이 아니다. EC2를 만들 때 Instance Profile 형태로 먼저 부착되며, Bootstrap·`nodeadm`은 이 IAM Role을 사용해 EKS Cluster에 참여한다.
