@@ -130,3 +130,77 @@ EKS Access Entry · Access Policy · Kubernetes RBAC
 EKS Access Policy는 `View`, `Edit`, `Admin`, `ClusterAdmin`처럼 미리 정의된 권한 묶음이다. Namespace 전체 조회·관리 같은 범위에는 사용할 수 있지만, 특정 Deployment만 수정하거나 Secret 조회를 별도로 차단하는 수준의 세밀한 통제는 Kubernetes RBAC으로 설계한다.
 
 Access Policy와 RBAC을 함께 부여하면 권한은 합쳐진다. 따라서 세밀한 RBAC 제한이 필요한 역할에 넓은 Access Policy를 함께 부여하지 않는다.
+
+---
+
+## 6. EKS Optimized AMI와 Node 초기화
+
+EKS Optimized AMI는 AWS가 EKS Worker Node 실행에 맞춰 제공하는 EC2 이미지다. Self-managed Node와 Managed Node Group 모두 이 AMI를 사용할 수 있다.
+
+```text
+EKS Optimized AMI
+├─ Amazon Linux 2023 OS·Linux kernel
+├─ containerd
+├─ kubelet
+├─ AWS IAM Authenticator
+└─ nodeadm
+```
+
+| 구성요소 | 역할 |
+| --- | --- |
+| Amazon Linux·Linux kernel | Worker Node의 운영체제와 기본 OS 환경 |
+| `containerd` | Pod 안의 컨테이너 이미지를 받고 실제로 실행하는 런타임 |
+| `kubelet` | Node에서 Pod를 실행하고 EKS API Server에 상태를 보고하는 에이전트 |
+| AWS IAM Authenticator | EC2에 부착된 IAM Role을 이용해 EKS 인증에 참여 |
+| `nodeadm` | 부팅 과정에서 Node 기본 설정과 Cluster 등록 준비를 처리하는 EKS 도구 |
+
+EKS Optimized AMI에는 특정 EKS Cluster의 이름, API Endpoint, CA 인증서 정보가 미리 고정되어 있지 않다. 같은 AMI를 여러 EKS Cluster에서 재사용할 수 있어야 하기 때문이다.
+
+AMI에는 Worker Node로 동작하기 위한 공통 구성만 들어 있고, 어느 Cluster의 Node인지에 관한 정보는 EC2 생성 시점에 별도로 전달한다.
+
+AMI 릴리스에는 Kubernetes 버전에 맞는 `kubelet`, `containerd`, Linux kernel 버전과 보안 패치가 포함된다. 따라서 Node 업데이트는 기존 EC2 내부 패키지를 직접 수정하기보다, 새 EKS Optimized AMI로 만든 Node를 생성해 기존 Node를 교체하는 방식으로 진행할 수 있다.
+
+> EKS Optimized AMI는 표준 Worker Node 실행 환경을 제공한다.
+>
+> 별도 커널 설정, 보안 에이전트, 특수 런타임, GPU 드라이버 등이 필요하면 커스텀 AMI 또는 가속화 AMI를 검토한다.
+
+---
+
+## 7. User Data·Bootstrap·nodeadm
+
+User Data는 EC2 또는 Launch Template에 넣는 초기 실행 설정이다. EC2가 처음 부팅될 때 자동으로 실행되므로, Node마다 SSH로 접속해 Cluster 정보를 직접 입력할 필요가 없다.
+
+```text
+Launch Template 또는 Managed Node Group 설정
+    ↓
+EC2 생성
+    ↓
+User Data·nodeadm 실행
+    ├─ 대상 EKS Cluster 정보 적용
+    ├─ Kubernetes API Endpoint·CA 인증서 정보 적용
+    ├─ kubelet·containerd 기본 설정 적용
+    └─ kubelet 실행
+    ↓
+EKS Cluster에 Worker Node 등록
+    ↓
+Kubernetes가 해당 Node에 Pod 배치
+```
+
+### User Data
+
+Self-managed Node에서는 Launch Template의 User Data에 Node 초기화 설정을 한 번 정의한다. ASG가 새 EC2를 생성할 때마다 동일한 설정이 자동 적용된다.
+
+Managed Node Group에서는 EKS가 표준 Cluster 등록 설정을 연결한다. 추가 설정이 필요한 경우에는 Launch Template 또는 EKS가 지원하는 NodeConfig 방식으로 전달할 수 있다.
+
+### Bootstrap
+
+Bootstrap은 새 EC2를 EKS Worker Node로 만드는 초기화 과정이다.
+
+| 전달 정보 | 의미 |
+| --- | --- |
+| Cluster 이름 | 어느 EKS Cluster에 참여할지 식별 |
+| Kubernetes API Endpoint | `kubelet`이 Control Plane API Server와 통신할 주소 |
+| CA 인증서 정보 | Node가 올바른 EKS API Server인지 TLS로 확인하는 정보 |
+| Node Label·Taint | 필요한 경우 Node의 용도와 Pod 배치 제한을 지정 |
+
+Node IAM Role은 Bootstrap 과정에서 생성되는 것이 아니다. EC2를 만들 때 Instance Profile 형태로 먼저 부착되며, Bootstrap·`nodeadm`은 이 IAM Role을 사용해 EKS Cluster에 참여한다.
