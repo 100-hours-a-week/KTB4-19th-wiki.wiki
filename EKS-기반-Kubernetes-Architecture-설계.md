@@ -130,3 +130,30 @@ SSM 관리용 EC2 (Private Subnet, Public IP·SSH 22번 포트 없음)
 Platform 운영자는 공용 계정을 사용하지 않는다. Client VPN은 운영자의 개인 조직 계정으로 인증하며, VPN의 네트워크 접근 규칙과 EKS Access Entry·Kubernetes RBAC은 별도로 적용한다. 즉 VPN 연결은 VPC 내부 경로를 제공할 뿐이며, 각 운영자가 Cluster 안에서 수행할 수 있는 조회·변경 범위는 별도 권한으로 제한한다. Client VPN의 구체적인 인증 연동 방식과 역할별 권한은 이후 권한 설계에서 결정한다.
 
 이 선택으로 Public API의 인터넷 노출과 허용 CIDR 관리 부담을 없애고, 여러 Platform 운영자가 각자 VPC 내부 운영 도구를 사용할 수 있다. 대신 Client VPN Endpoint·접속 인증·라우팅·권한 규칙을 추가로 운영해야 한다. 관리용 EC2와 SSM은 일상 운영의 필수 경로가 아니라 긴급 점검·자동화·VPN 장애 상황을 위한 보조 경로로 유지한다.
+
+## 4. Worker Node 실행 방식 비교
+
+EKS는 Control Plane을 AWS가 관리하지만, Application Pod가 실행되는 Worker Node의 생성·업데이트·확장 방식은 별도로 선택해야 한다.
+
+V3의 Platform 팀은 여러 Application의 배포, 환경별 접근 권한, Node 자원 기준과 장애 대응 기준을 운영한다. 따라서 각 방식이 Platform 팀에 어떤 제어 범위와 책임을 추가하는지 비교한다.
+
+### 4.1. Self-managed Node Group
+
+Self-managed Node Group은 EKS Control Plane을 사용하면서, Worker Node EC2의 생명주기를 Platform 팀이 직접 구성하는 방식이다.
+
+| 운영 항목 | Platform 팀의 책임 |
+| --- | --- |
+| Node 생성 | Launch Template·ASG·AMI·`kubelet`·`containerd`·Bootstrap을 구성해 EC2를 Worker Node로 등록 |
+| 업데이트 | 새 버전 AMI와 Node Group을 준비하고, Pod를 옮긴 뒤 기존 Node를 제거 |
+| 장애·확장 | ASG의 EC2 교체 외에 Pod Pending에 따른 Node 확장, 종료 전 Pod 이동, 업데이트 실패 대응 기준을 설계 |
+
+| Self-managed Node의 제어 범위 | V3의 현재 조건 |
+| --- | --- |
+| 자체 AMI와 보안 에이전트, 초기화 스크립트 사용 | 별도 자체 AMI 또는 필수 에이전트 요구사항 없음 |
+| Linux 커널·네트워크·`containerd` 설정 변경 | 표준 Linux·`containerd`·Amazon VPC CNI 기반으로 시작 가능 |
+| GPU·특수 인스턴스·특수 네트워크 구성 | AI 모델과 GPU 실행은 AI 팀의 RunPod 환경에서 담당 |
+| Node 생성·교체 방식을 자체 자동화 체계로 통제 | 기존 Node 운영 자동화 체계 없음 |
+
+Self-managed 방식은 Worker Node 자체를 세밀하게 제어해야 할 때 적합하다. 그러나 현재 V3에서 중요한 것은 Node 내부를 변경하는 것보다, API·SSE·Worker·배치의 서로 다른 실행 특성에 맞춰 안정적으로 Node를 운영하는 것이다.
+
+따라서 Self-managed 방식이 제공하는 제어 범위가 현재 요구사항에 필요한지는 Managed Node Group, Auto Mode, Fargate와 비교해 판단한다.
