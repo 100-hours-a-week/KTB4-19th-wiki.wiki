@@ -20,7 +20,7 @@ V2에서는 API Backend와 Document Worker를 중심으로 운영했다. V3에�
 | AI 팀 | AI Service | 모델, AI API, RunPod 실행 환경 |
 | Platform 운영 팀 | 인프라 Repository | Kubernetes 환경, 공통 배포 기준, 접근 권한, 로그·관측 기준 |
 
-SSE와 Worker는 별도 팀이 아니라 건물 운영 팀이 소유하는 독립 Application이다. 인증도 독립 Service로 분리하지 않고, 각 Application이 공통 인증 모듈과 동일한 토큰 규칙을 사용한다.
+SSE와 Worker는 별도 팀이 아니라 건물 운영 팀이 소유하는 독립 Application이다. 인증은 독립 Service로 분리하지 않고, 각 Application이 공통 인증 모듈과 동일한 토큰 규칙을 사용한다.
 
 각 Application Repository에는 코드, Dockerfile, Helm Chart, 환경별 Values를 함께 둔다. `develop` 브랜치는 개발 환경, `staging` 브랜치는 스테이징 환경, `main` 브랜치는 운영 환경과 연결한다.
 
@@ -30,17 +30,13 @@ SSE와 Worker는 별도 팀이 아니라 건물 운영 팀이 소유하는 독�
 | `staging` | 스테이징 | 스테이징용 Values와 Secret 참조 |
 | `main` | 운영 | 운영용 Values와 Secret 참조 |
 
-CI는 해당 브랜치의 코드를 이미지로 만들고, Argo CD는 그 브랜치의 Helm 설정을 연결된 환경에 동기화한다. 따라서 개발·스테이징·운영은 같은 배포 구조를 사용하면서도 환경별 설정과 이미지 버전을 독립적으로 관리한다.
+CI는 해당 브랜치의 코드를 이미지로 만든다. Argo CD는 같은 브랜치의 Helm 설정을 연결된 환경에 동기화한다.
+
+따라서 개발·스테이징·운영은 같은 배포 구조를 사용하면서도, 환경별 설정과 이미지 버전을 독립적으로 관리한다.
 
 ## 2. ECS로도 운영할 수 있는데, 왜 Kubernetes를 선택하는가?
 
 V3에서는 여러 팀이 API, SSE, Worker, 정기 배치를 독립적으로 운영한다. ECS도 각 실행 단위를 나누고 환경별 설정과 배포 절차를 구성할 수 있다.
-
-> **결정**
->
-> V3에서는 Kubernetes 기반 운영 플랫폼을 도입한다.
->
-> 여러 팀과 Application, 개발·스테이징·운영 환경에 필요한 배포·권한·자원 정책을 클러스터 공통 규칙으로 관리하기 위해서다.
 
 | 운영 항목 | ECS 유지·개선 | V3의 Kubernetes 운영 방식 |
 | --- | --- | --- |
@@ -60,7 +56,12 @@ V3에서는 여러 팀이 API, SSE, Worker, 정기 배치를 독립적으로 운
 
 ECS에서는 이 기준을 위해 ECS Service, Task, EventBridge, IAM, Pipeline 등 여러 AWS 서비스와 별도 자동화를 조합해 팀별 운영 방식을 만들어야 한다.
 
-V3에서는 이를 개별 자동화에 맡기지 않는다. Kubernetes의 Namespace·RBAC으로 팀과 환경의 접근 경계를 나누고, Resource 설정과 Workload 정책으로 실행 단위별 자원 사용을 관리한다. Helm은 같은 Application의 배포 구조를 재사용하고 환경별 값만 분리하며, GitOps는 Git에서 검토된 배포 설정을 Argo CD가 반영하도록 만든다.
+V3에서는 이를 개별 자동화에 맡기지 않는다.
+
+- Kubernetes의 Namespace·RBAC으로 팀과 환경의 접근 경계를 나눈다.
+- Resource 설정과 Workload 정책으로 실행 단위별 자원 사용을 관리한다.
+- Helm으로 같은 Application의 배포 구조를 재사용하고 환경별 값만 분리한다.
+- GitOps로 Git에서 검토된 배포 설정을 Argo CD가 반영하도록 만든다.
 
 ## 3. Kubernetes를 어떤 방식으로 운영할 것인가?
 
@@ -70,7 +71,7 @@ Kubernetes 도입을 결정했으므로, 이제 Control Plane까지 직접 운�
 >
 > V3의 Kubernetes 운영 방식으로 **EKS**를 선택한다.
 >
-> Control Plane 운영 부담을 AWS에 맡겨 Platform 팀이 Application·Node 운영 표준화에 집중하고, 고가용성 kubeadm 기준보다 Control Plane 비용도 낮출 수 있기 때문이다.
+> Control Plane 운영 부담을 AWS에 맡겨 Platform 팀이 Application·Node 운영 표준화에 집중한다. 고가용성 kubeadm 구성과 비교하면 Control Plane 비용도 예측하기 쉽다.
 
 ### 비교에 사용하는 현재 조건
 
@@ -94,29 +95,40 @@ Kubernetes 도입을 결정했으므로, 이제 Control Plane까지 직접 운�
 | Platform 팀의 책임 | Application 운영 기준과 함께 Control Plane 장애·백업·복구까지 담당 | Application·Node·권한·배포 기준에 집중하고 Control Plane은 AWS가 담당 |
 | 제어 범위 | API Server·etcd·CNI 등 Cluster 내부 구성을 직접 제어 | Application 리소스는 자유롭게 운영하고, Control Plane 내부 구성은 AWS 관리 범위 안에서 사용 |
 
-직접 운영에서 얻는 제어 범위는 API Server 옵션, etcd 구성·백업 방식, 핵심 네트워크 구성처럼 Kubernetes 자체를 조정하는 자유다. 반면 Deployment, Service, Namespace, RBAC, Helm, Argo CD, HPA처럼 V3에서 실제로 설계할 Application 운영 방식은 EKS에서도 동일하게 사용할 수 있다. V3에는 Control Plane 내부를 별도로 변경해야 하는 요구사항이 없으므로, 이 제어 범위보다 관리 부담을 줄이는 쪽을 선택한다.
+### kubeadm 직접 운영에서 얻는 제어 범위
 
-### 향후 kubeadm 재검토 조건
+kubeadm은 Kubernetes의 Control Plane을 직접 구성·운영하는 방식이다. 운영 책임은 커지지만, Control Plane과 etcd의 구성·복구 방식을 직접 결정할 수 있다.
 
-V3에서는 서비스 규모가 커진다는 이유만으로 kubeadm 전환을 결정하지 않는다. EKS의 관리 범위를 넘어 Cluster 내부를 직접 통제해야 하는 요구와 이를 운영할 역량이 함께 생길 때만 다시 검토한다.
+| 구분 | kubeadm 직접 운영에서 얻는 제어 범위 |
+| --- | --- |
+| Control Plane 구성 | API Server·Scheduler·Controller Manager의 구성과 옵션을 직접 결정 |
+| etcd | 배치 방식, 백업·복구 절차, 저장소 구성을 직접 설계 |
+| 가용성·비용 | 단일 Control Plane 또는 여러 AZ의 고가용성 구성을 서비스 허용 범위와 비용에 맞춰 선택 |
+| 운영 자동화 | Cluster 생성, Upgrade, 인증서 교체, 장애 복구 절차를 자체 기준으로 자동화 |
+| 인프라 선택권 | AWS 외 Cloud·온프레미스에도 같은 Control Plane 운영 방식을 적용 |
 
-- AWS 외 온프레미스 또는 다른 Cloud까지 같은 Kubernetes 운영 기준이 필요한 경우
-- API Server, etcd, CNI 등 Cluster 내부 구성을 EKS 지원 범위보다 깊게 변경해야 하는 경우
-- 다수 Cluster의 Control Plane을 자체 자동화·관측·복구 체계로 안정적으로 운영할 전담 역량이 확보된 경우
-- EKS 관리형 구성보다 직접 운영이 기술적·비용적으로 적합하다는 근거가 확인된 경우
+Worker Node의 AMI, Label·Taint, 확장 방식은 EKS에서도 설계할 수 있다. V3에서 kubeadm과 EKS의 핵심 차이는 Worker Node가 아니라 Control Plane과 etcd의 구성·가용성·복구를 누가 책임지는지다.
+
+단일 Control Plane도 구성할 수 있다. 이 경우 Control Plane 장애 중에도 기존 Pod는 계속 요청을 처리할 수 있다. 다만 복구 전까지 새 Pod 배치, 장애 Pod 교체, HPA 반영, Deployment 변경, Node 확장은 수행되지 않는다.
+
+### V3의 판단
+
+V3는 AWS 환경을 계속 사용하며, AI GPU 작업도 RunPod에서 분리해 운영한다. 자체 Kernel·GPU Node·특수 네트워크·Control Plane 구성이 필요한 상황은 아니다.
+
+V3에서 중요한 것은 Control Plane을 직접 제어하는 것보다, 여러 Application의 Node·자원·배포·권한 기준을 안정적으로 운영하는 것이다. Deployment, Service, Namespace, RBAC, Helm, Argo CD, HPA처럼 V3에서 실제로 설계할 Application 운영 방식은 EKS에서도 동일하게 사용할 수 있다.
 
 ### EKS 사용료는 무엇과 비교해야 하는가?
 
 kubeadm에 EKS Cluster 사용료는 없지만, Control Plane 한 대를 기준으로 비교할 수는 없다. 한 대가 장애 나면 새 Pod 배포·확장·복구 요청을 받을 수 없기 때문이다.
 
-일반적인 kubeadm의 stacked etcd 구성에서는 Control Plane Node마다 etcd가 함께 실행된다. 한 Node 장애에도 etcd quorum을 유지하려면 여러 AZ에 Control Plane Node 3대를 둬야 한다. 별도 etcd 구성을 선택하더라도 etcd는 3대 이상이 필요하다.
+일반적인 고가용성 kubeadm의 stacked etcd 구성에서는 Control Plane Node마다 etcd가 함께 실행된다. 한 Node 장애에도 etcd quorum을 유지하려면 여러 AZ에 Control Plane Node 3대를 둬야 한다. 별도 etcd 구성을 선택하더라도 고가용성을 위해서는 etcd 3대 이상이 필요하다.
 
 | 비교 기준 | kubeadm 직접 운영 | EKS |
 | --- | --- | --- |
-| 고가용성 Control Plane | Control Plane Node 3대와 etcd 3대를 직접 구성 | AWS가 여러 AZ의 Control Plane 고가용성과 비정상 구성요소 교체를 관리 |
+| 고가용성 Control Plane | Control Plane Node 3대에 etcd를 함께 구성 | AWS가 여러 AZ의 Control Plane 고가용성과 비정상 구성요소 교체를 관리 |
 | 월 Control Plane 비용 | `t3.medium` EC2 3대: 약 114 USD | Cluster 1개: 약 72 USD (30일 기준) |
 | 추가 구성·운영 | Kubernetes API용 Load Balancer, Storage·백업·복구, Upgrade·인증서·Add-on 장애 대응 | Worker Node와 Application 운영에 집중 |
 
 `t3.medium`은 kubeadm Control Plane의 공식 최소 조건인 2 vCPU·2 GiB RAM보다 여유가 있는 비교 기준이다. `t3.medium` 3대의 약 114 USD는 EC2 비용만 계산한 값이며, Worker Node·Storage·Load Balancer·네트워크 비용은 두 방식 모두 별도로 발생한다.
 
-따라서 EKS의 월 사용료는 단순히 추가되는 비용이 아니라, 고가용성 Control Plane을 직접 구성·운영하는 비용과 책임을 AWS에 위임하는 비용으로 본다.
+따라서 EKS의 월 사용료는 단순히 추가되는 비용이 아니다. 고가용성 Control Plane을 직접 구성·운영하는 비용과 책임을 AWS에 위임하는 비용으로 본다.
