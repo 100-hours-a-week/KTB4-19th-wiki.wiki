@@ -4,6 +4,21 @@
 
 ---
 
+## 목차
+
+1. [Control Plane과 Worker Node](#control-plane-worker-node)
+2. [EKS Control Plane과 X-ENI](#eks-control-plane-x-eni)
+3. [Kubernetes API Endpoint](#kubernetes-api-endpoint)
+4. [ENI와 CNI](#eni-cni)
+5. [네트워크 접근과 Kubernetes 권한](#network-access-kubernetes-auth)
+6. [EKS Optimized AMI와 Node 초기화](#eks-optimized-ami-node-init)
+7. [User Data·Bootstrap·nodeadm](#user-data-bootstrap-nodeadm)
+8. [Karpenter](#karpenter)
+
+---
+
+<a id="control-plane-worker-node"></a>
+
 ## 1. Control Plane과 Worker Node
 
 Kubernetes Cluster는 Control Plane과 Worker Node로 나뉜다.
@@ -37,6 +52,8 @@ EKS에서는 API Server·Scheduler·Controller Manager·etcd의 실행, 고가�
 
 ---
 
+<a id="eks-control-plane-x-eni"></a>
+
 ## 2. EKS Control Plane과 X-ENI
 
 EKS Control Plane은 AWS가 관리하는 별도 VPC에서 실행된다. 사용자는 Control Plane 내부 EC2, Subnet, etcd 구성 등을 직접 조회하거나 변경할 수 없다.
@@ -56,6 +73,8 @@ Worker Node ── X-ENI ──────────────────�
 ```
 
 ---
+
+<a id="kubernetes-api-endpoint"></a>
 
 ## 3. Kubernetes API Endpoint
 
@@ -83,6 +102,8 @@ V3에서 선택한 접근 방식과 운영자 경로는 [[EKS 기반 Kubernetes 
 
 ---
 
+<a id="eni-cni"></a>
+
 ## 4. ENI와 CNI
 
 | 용어 | 의미 |
@@ -106,6 +127,8 @@ Amazon VPC CNI는 Pod IP 할당을 담당한다. Calico 또는 Cilium은 CNI 자
 V3의 CNI·NetworkPolicy 최종 선택은 이후 CNI·핵심 Add-on 설계에서 결정한다.
 
 ---
+
+<a id="network-access-kubernetes-auth"></a>
 
 ## 5. 네트워크 접근과 Kubernetes 권한
 
@@ -132,6 +155,8 @@ EKS Access Policy는 `View`, `Edit`, `Admin`, `ClusterAdmin`처럼 미리 정의
 Access Policy와 RBAC을 함께 부여하면 권한은 합쳐진다. 따라서 세밀한 RBAC 제한이 필요한 역할에 넓은 Access Policy를 함께 부여하지 않는다.
 
 ---
+
+<a id="eks-optimized-ami-node-init"></a>
 
 ## 6. EKS Optimized AMI와 Node 초기화
 
@@ -165,6 +190,8 @@ AMI 릴리스에는 Kubernetes 버전에 맞는 `kubelet`, `containerd`, Linux k
 > 별도 커널 설정, 보안 에이전트, 특수 런타임, GPU 드라이버 등이 필요하면 커스텀 AMI 또는 가속화 AMI를 검토한다.
 
 ---
+
+<a id="user-data-bootstrap-nodeadm"></a>
 
 ## 7. User Data·Bootstrap·nodeadm
 
@@ -202,3 +229,202 @@ Bootstrap은 새 EC2를 EKS Worker Node로 만드는 초기화 과정이다.
 | Kubernetes API Endpoint | `kubelet`이 Control Plane API Server와 통신할 주소 |
 | CA 인증서 정보 | Node가 올바른 EKS API Server인지 TLS로 확인하는 정보 |
 | Node Label·Taint | 필요한 경우 Node의 용도와 Pod 배치 제한을 지정 |
+
+---
+
+<a id="karpenter"></a>
+
+## 8. Karpenter
+
+Karpenter는 기존 Node에 배치할 수 없는 Pod를 감지하고, 해당 Pod의 조건을 수용할 EC2 Worker Node를 생성·정리하는 Kubernetes Node 자동 확장 도구다.
+
+Karpenter는 Pod를 어느 Node에 놓을지 결정하는 Scheduler나 Pod 수를 늘리는 HPA를 대체하지 않는다.
+
+| 구성요소 | 역할 |
+| --- | --- |
+| HPA | CPU·메모리·사용자 지표 등을 기준으로 Pod 수를 조절 |
+| Kubernetes Scheduler | 이미 존재하는 Node 중 Pod를 배치할 위치를 결정 |
+| Karpenter | Scheduler가 배치하지 못한 Pod를 수용할 새 Node를 생성·정리 |
+
+### Pending Pod에서 Node 생성까지
+
+```text
+HPA 또는 Deployment가 Pod 생성
+    ↓
+Scheduler가 기존 Node에 배치 시도
+    ↓
+CPU·Memory·Taint·AZ 등의 조건을 만족하는 Node가 없음
+    ↓
+Pod가 Pending(Unschedulable) 상태가 됨
+    ↓
+Karpenter가 Pod 조건과 NodePool·NodeClass 정책을 함께 확인
+    ↓
+조건을 만족하는 EC2 Instance를 생성하고 Cluster에 Node로 등록
+    ↓
+Scheduler가 새 Node에 Pod 배치
+```
+
+Karpenter는 실제 CPU 사용률이 아니라 Pod에 선언한 `requests`, `nodeSelector`, Affinity, Toleration, Volume의 AZ 조건 등을 바탕으로 필요한 Node를 계산한다. 따라서 `requests`가 비어 있거나 실제 요구량과 크게 다르면 Node 크기 선택과 비용 효율이 왜곡될 수 있다.
+
+### NodePool: 어떤 Node를 허용할 것인가?
+
+NodePool은 Karpenter가 만들 수 있는 Node의 컴퓨팅·배치·정리 정책이다. Application마다 반드시 하나씩 만드는 리소스가 아니라, 같은 Node 조건을 공유할 수 있는 Workload를 묶는 정책 단위다.
+
+아래는 Worker 성격의 Pod를 수용하는 NodePool을 가정한 학습용 예시다. V3의 최종 값은 아니며, 각 항목의 역할을 보기 위한 예시다.
+
+```yaml
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: worker
+spec:
+  template:
+    metadata:
+      labels:
+        workload: worker
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: private-compute
+
+      taints:
+        - key: workload
+          value: worker
+          effect: NoSchedule
+
+      requirements:
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: ["c", "m", "r"]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["ap-northeast-2a", "ap-northeast-2c"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+
+  limits:
+    cpu: "64"
+    memory: 128Gi
+
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
+```
+
+| YAML 항목 | 예시 값 | 의미 |
+| --- | --- | --- |
+| `metadata.name` | `worker` | NodePool의 이름. Pod가 이 이름을 직접 선택하는 것은 아님 |
+| `labels.workload` | `worker` | 새로 생성되는 Node에 붙는 표시. Pod의 `nodeSelector`·Affinity 조건과 연결 가능 |
+| `nodeClassRef` | `private-compute` | 이 NodePool이 EC2 생성 시 사용할 EC2NodeClass를 참조 |
+| `taints` | `workload=worker:NoSchedule` | Toleration이 없는 일반 API Pod가 Worker Node에 배치되는 것을 차단 |
+| `instance-category` | `c`, `m`, `r` | CPU 중심·균형형·메모리 중심 EC2 계열만 후보로 허용 |
+| `capacity-type` | `on-demand` | Spot 대신 On-Demand EC2만 생성하도록 제한 |
+| `zone` | `2a`, `2c` | 해당 두 AZ에서만 Node 생성 허용 |
+| `arch` | `amd64` | AMD64 컨테이너 이미지를 실행할 수 있는 Node만 허용 |
+| `limits.cpu` | `64` | 이 NodePool이 생성한 모든 Node의 vCPU 합계가 64를 넘지 않도록 제한 |
+| `consolidationPolicy` | `WhenEmptyOrUnderutilized` | 비었거나 다른 Node로 옮겨도 되는 저활용 Node를 정리 후보로 판단 |
+| `consolidateAfter` | `5m` | 저활용 상태가 된 직후가 아니라 5분 뒤 정리 검토 |
+
+예를 들어 API와 SSE가 같은 인스턴스 조건·가용성·보안 경계를 공유한다면 하나의 NodePool을 함께 사용할 수 있다. 반대로 Worker가 장시간 CPU를 점유하거나 별도의 Spot 정책·확장 상한이 필요하다면 Worker 전용 NodePool을 분리한다.
+
+Pod가 이 Worker NodePool을 실제로 사용하려면 Label 선택과 Taint 허용을 함께 선언해야 한다.
+
+```yaml
+spec:
+  nodeSelector:
+    workload: worker
+  tolerations:
+    - key: workload
+      operator: Equal
+      value: worker
+      effect: NoSchedule
+  containers:
+    - name: worker
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "1Gi"
+```
+
+`nodeSelector`는 Worker Node를 **선택**하고, `toleration`은 Worker Node의 Taint를 **통과**한다. 두 설정을 함께 두어야 일반 Pod와 Worker Pod의 배치 경계가 명확해진다. `requests`는 Karpenter가 새 Node의 크기를 계산할 때 사용하는 기준이다.
+
+### EC2NodeClass: AWS에서 Node를 어떻게 만들 것인가?
+
+AWS에서 직접 설치하는 Karpenter는 `EC2NodeClass`를 사용한다. 이는 NodePool이 선택한 Node를 AWS 환경에 생성하는 데 필요한 인프라 설정이다. Subnet·Security Group·Node IAM Role·AMI·임시 디스크 같은 설정을 정의한다.
+
+```yaml
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: private-compute
+spec:
+  role: KarpenterNodeRole-v3
+
+  amiSelectorTerms:
+    - alias: al2023@latest
+
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: v3-eks
+
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: v3-eks
+
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 80Gi
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+```
+
+| YAML 항목 | 예시 값 | 의미 |
+| --- | --- | --- |
+| `role` | `KarpenterNodeRole-v3` | 새 EC2 Node가 EKS에 등록하고 ECR 이미지를 가져오는 데 사용할 Node IAM Role |
+| `amiSelectorTerms` | `al2023@latest` | 생성할 Node의 AMI 선택 조건. 예시는 AL2023 EKS Optimized AMI 계열을 가정 |
+| `subnetSelectorTerms` | `karpenter.sh/discovery: v3-eks` | 이 태그가 붙은 기존 Private Subnet을 Node 생성 후보로 선택 |
+| `securityGroupSelectorTerms` | 같은 태그 | 새 Node에 연결할 기존 Security Group을 선택 |
+| `blockDeviceMappings` | `80Gi`, `gp3` | 각 Node에 붙일 Root EBS Volume의 크기·유형·암호화·종료 시 삭제 여부 |
+
+`al2023@latest`는 AMI 선택 방식을 보여 주기 위한 학습용 값이다. 운영 환경에서는 검증한 특정 AMI 릴리스를 고정하고, 개발·스테이징 검증 후 변경하는 방식을 검토한다.
+
+```text
+NodePool: Worker용 On-Demand Node는 두 AZ에서 생성
+    ↓ 참조
+EC2NodeClass: V3 Private Subnet·Node Security Group·IAM Role·AMI·디스크 적용
+    ↓
+Karpenter: 조건에 맞는 EC2를 생성
+```
+
+여러 NodePool이 같은 Private Subnet, Security Group, IAM Role을 공유한다면 하나의 EC2NodeClass를 함께 참조할 수 있다. EC2NodeClass는 Subnet이나 Security Group을 새로 생성하지 않고, VPC 설계에서 이미 만든 자원을 태그나 ID로 선택한다.
+
+### Node 정리와 Pod 가용성
+
+Pod가 종료되어 빈 Node가 생기거나 여러 Pod를 더 적은 Node로 옮길 수 있으면, Karpenter는 불필요한 Node를 정리하는 Consolidation을 수행할 수 있다.
+
+이 과정은 EC2 비용을 줄이지만 Pod 이동을 수반한다. `PodDisruptionBudget`은 계획된 Node 정리·업데이트 과정에서 한 번에 중단될 수 있는 Pod 수를 제한한다. PDB, Replica 수, NodePool의 `disruption` 정책을 함께 설정해야 가용성과 비용 절감이 충돌하지 않는다.
+
+### 생성되지 않는 경우
+
+Pod 조건과 NodePool·NodeClass 조건의 교집합이 없으면 Karpenter는 Node를 만들 수 없다.
+
+```text
+Pod: arm64 필요
+NodePool: amd64만 허용
+→ Node 생성 불가
+
+Pod: Worker Taint를 허용하지 않음
+NodePool: Worker 전용 Taint 설정
+→ 해당 NodePool에 배치 불가
+
+NodePool 총 CPU 상한 도달 또는 조건에 맞는 EC2 공급 부족
+→ 추가 Node 생성 불가
+```
+
