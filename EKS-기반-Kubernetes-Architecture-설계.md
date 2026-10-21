@@ -169,3 +169,60 @@ Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scalin
 Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장하는 기능은 아니다. Pod가 Node 부족으로 Pending 상태가 되는 상황에 대응하려면 별도의 Node Auto Scaling 방식을 함께 선택해야 한다.
 
 V3는 자체 AMI·커널·GPU·특수 Node 초기화 요구사항이 없고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용할 수 있는 Managed Node Group은 V3의 유력한 후보로 본다.
+
+### 4.3. EKS Auto Mode
+
+EKS Auto Mode는 EKS Control Plane 관리 범위를 Worker Node와 핵심 Data Plane 구성요소까지 넓힌 방식이다. Managed Node Group과 달리 Node를 만들기 위한 AMI·OS·Bootstrap 설정을 팀이 직접 정하지 않는다.
+
+#### Node 생성 정책과 실제 실행의 분리
+
+Auto Mode에서도 Platform 팀은 NodePool·NodeClass를 작성한다. 이는 AWS에 "어떤 조건의 Node를 만들어도 되는가"를 전달하는 Kubernetes 정책이다.
+
+```text
+NodePool
+  Worker는 On-Demand, 두 AZ, CPU·Memory 계열 EC2만 허용
+        ↓ 참조
+NodeClass
+  V3 Private Subnet, Node Security Group, 임시 디스크 정책 사용
+        ↓
+EKS Auto Mode
+  AWS가 선택한 AMI·OS·Runtime으로 관리형 EC2 Node를 생성하고 Cluster에 등록
+```
+
+NodeClass는 Auto Mode에서 Platform 팀이 사용하는 **관리형 Launch Template에 가까운 설정 창구**다. 그러나 Launch Template과 동일한 리소스는 아니다.
+
+| 구분 | Managed Node Group + 직접 Karpenter | EKS Auto Mode |
+| --- | --- | --- |
+| Node 생성 정책 | Managed Node Group은 Launch Template, Karpenter Node는 NodePool·EC2NodeClass | NodePool·NodeClass |
+| 직접 지정 가능한 범위 | AMI·User Data·`kubelet` 옵션·OS 설정까지 가능 | Subnet·Security Group·Node IAM Role·디스크·네트워크 정책 |
+| AWS가 결정하는 범위 | 팀이 선택한 사양을 기준으로 ASG·EC2 생성 절차 지원 | AMI·OS·Runtime·Bootstrap·내부 Launch Template·Node 교체 |
+| 확장 Controller | Cluster 안에 설치한 Karpenter를 팀이 운영 | AWS 관리형 Karpenter 기반을 AWS가 운영 |
+
+→ [[Kubernetes 운영 기반 개념 정리#karpenter]]
+
+#### AWS가 함께 관리하는 Data Plane 구성요소
+
+일반 EKS에서는 Node 외에도 VPC CNI, CoreDNS, EBS CSI, AWS Load Balancer Controller, Pod Identity Agent를 설치·업데이트하고 각 구성요소의 IAM 권한과 동작을 관리해야 한다. Auto Mode는 이 구성요소를 AWS 관리 방식으로 제공한다.
+
+| 구성요소 | Managed Node Group + 직접 Karpenter | EKS Auto Mode |
+| --- | --- | --- |
+| Pod 네트워크 | `aws-node` VPC CNI Add-on을 설치·업데이트하고 설정 관리 | AWS 내장 네트워크 기능이 Pod IP·ENI·Prefix 관리 |
+| Cluster DNS | CoreDNS Deployment의 Replica·업데이트 관리 | Node의 AWS 관리 DNS 서비스 사용 |
+| Block Storage | EBS CSI Add-on·IAM·StorageClass 관리 | EBS 연동 구성요소를 AWS가 관리, StorageClass 정책은 팀이 정의 |
+| ALB·NLB | Load Balancer Controller와 IAM 권한을 설치·관리 | 지원되는 Service·Ingress 설정을 바탕으로 AWS가 생성·연결 |
+| Pod IAM | Pod Identity Agent 또는 IRSA 구성 | Pod Identity 실행 기반 제공, Role과 ServiceAccount 연결은 팀이 정의 |
+
+Auto Mode에서는 기존 `aws-node` DaemonSet 환경 변수, `ENIConfig`, 직접 설치한 Load Balancer Controller의 설정을 그대로 사용할 수 없다. Calico·Cilium 같은 대체 CNI도 사용할 수 없다.
+
+#### Auto Mode의 장점과 제약
+
+| 관점 | 얻는 점 | 제약·대가 |
+| --- | --- | --- |
+| Node 운영 | AMI·OS 패치·Node 교체·Karpenter 운영 부담 감소 | AMI·User Data·`kubelet`·OS 설정을 직접 제어할 수 없음 |
+| 확장·가용성 | Pending Pod 기반 Node 생성, 빈 Node 정리, EC2 상태·Spot 중단 대응 자동화 | PDB·Replica·Pod 분산이 부실하면 Node 교체가 Application 중단으로 이어질 수 있음 |
+| 네트워크·DNS | Pod IP·ENI·Prefix·Cluster DNS 운영 부담 감소 | `aws-node` 세부 설정, `ENIConfig`, Calico·Cilium 사용 불가 |
+| AWS 연동 | EBS·ALB/NLB·Pod Identity 실행 기반의 설치·업데이트 부담 감소 | 지원되는 Service·Ingress·Pod IAM 방식 안에서 구성해야 함 |
+| 장애 분석 | Node가 교체되는 구조로 OS 패치·불량 Node 대응 단순화 | SSH·SSM 접속, Custom AMI, 호스트 수준 Agent 설치 불가. 로그·진단 도구 중심으로 운영 방식 전환 필요 |
+| 비용 | 별도 Controller와 Node 운영 작업 감소 | EC2 비용 외 Auto Mode Node 관리비 발생 |
+
+Auto Mode Node는 수정하는 서버보다 **교체되는 실행 기반**에 가깝다. AWS는 보안 패치와 구성요소 갱신을 위해 Node를 새 Node로 교체하며, Node의 최대 수명은 21일이다. 따라서 Application의 Replica, PDB, Pod 분산과 NodePool 중단 예산은 Auto Mode에서도 Platform 팀이 설계해야 한다.
