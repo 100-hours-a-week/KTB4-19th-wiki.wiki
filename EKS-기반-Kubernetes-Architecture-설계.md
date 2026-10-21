@@ -226,3 +226,30 @@ Auto Mode에서는 기존 `aws-node` DaemonSet 환경 변수, `ENIConfig`, 직�
 | 비용 | 별도 Controller와 Node 운영 작업 감소 | EC2 비용 외 Auto Mode Node 관리비 발생 |
 
 Auto Mode Node는 수정하는 서버보다 **교체되는 실행 기반**에 가깝다. AWS는 보안 패치와 구성요소 갱신을 위해 Node를 새 Node로 교체하며, Node의 최대 수명은 21일이다. 따라서 Application의 Replica, PDB, Pod 분산과 NodePool 중단 예산은 Auto Mode에서도 Platform 팀이 설계해야 한다.
+
+#### V3 팀 상황과의 적합성 검토
+
+V2에서는 인프라 담당 2명이 VPC·보안·배포·관측·Database 복구를 함께 맡았다. 따라서 ECS Fargate를 선택해 EC2 Host·OS·Container 실행 기반의 운영 부담을 AWS에 맡기고, 팀은 Application 배포와 서비스 상태에 집중했다.
+
+V3도 EKS를 통해 Control Plane의 고가용성·복구·버전 관리는 AWS에 맡긴다. 다만 전국 서비스의 API·SSE·Worker·배치가 공통 Cluster 위에서 실행되고, 이를 담당할 Platform 팀이 생긴다. 이 단계에서는 서비스 실행 기반인 Data Plane까지 AWS에 전부 위임할지, Platform 팀이 운영 기준과 변경 통제권을 유지할지를 별도로 검토해야 한다.
+
+| 구분 | V2 ECS Fargate | V3 EKS + Managed Node Group | V3 EKS Auto Mode |
+| --- | --- | --- | --- |
+| AWS에 위임하는 범위 | Container Host와 실행 환경 | Control Plane, Node Group 생명주기 절차 | Control Plane, Node·확장·핵심 Data Plane 구성요소 |
+| 팀이 통제하는 범위 | Task 정의·배포·Network·관측 | Node AMI·교체 시점·CNI·Add-on·Node 접근을 포함한 Data Plane | Pod·NodePool·NodeClass와 지원되는 Kubernetes 설정 |
+| 현재 팀 상황에서의 의미 | 소수 인력이 Host 운영을 줄이기 위한 선택 | Control Plane 부담은 줄이되, 서비스 실행 기반의 운영 기준은 팀이 유지 | Data Plane 운영 부담도 줄지만, AWS가 정한 운영 모델 안에서 구성 |
+
+V3의 API·SSE·Worker·배치는 각각 실행 시간과 확장 방식이 다르다. 특히 SSE는 연결이 유지되는 동안 Node 용량을 계속 사용하고, Worker·일일 작업은 실행 시점에 따라 Node 수요가 달라진다. Platform 팀은 이 특성에 맞는 Node Group 분리, Node 접근 및 장애 분석 절차, Pod 네트워크·보안 정책, 변경 전 검증 기준을 운영해야 한다.
+
+V3에서 필요한 운영 범위와 Auto Mode의 제약을 비교하면 다음과 같다.
+
+| V3에서 필요한 범위 | Auto Mode에서의 제약 |
+| --- | --- |
+| **장애·변경 통제** — 필요하면 Node 내부 상태를 확인하고, 팀의 점검·배포 일정에 맞춰 교체 | Node를 수정하는 대신 교체하는 모델이다. SSH·SSM 직접 접근과 Node의 AMI·Bootstrap 변경이 제한된다. |
+| **네트워크·보안 선택권** — Application 간 통신 경계와 NetworkPolicy 요구에 맞는 구현 방식 선택 | CNI와 NetworkPolicy 구현 방식이 AWS 내장 기능으로 정해진다. Calico·Cilium, `ENIConfig` 등의 방식은 사용할 수 없다. |
+| **운영 도구 확장성** — 서비스 성장에 맞춰 보안·관측 Agent, Node 초기화, 장애 대응 절차를 공통 기준으로 추가 | Custom AMI·User Data·호스트 접근이 제한된다. Host 수준 도구는 AWS가 허용하는 방식 안에서만 구성해야 한다. |
+| **비용 통제** — 최소 Node와 확장 상한을 팀의 실제 사용량에 맞춰 산정 | EC2 비용 외에 Auto Mode 관리형 Node 비용이 추가된다. RPS·SSE 연결 수만으로는 이 비용을 계산할 수 없으며, Requests·Limits와 인스턴스 후보가 정해진 뒤 비교해야 한다. |
+
+따라서 V3 초기 Data Plane의 기본 방식으로 EKS Auto Mode를 도입하는 것은 적절하지 않다. EKS는 Control Plane의 고가용성·복구·버전 관리 부담을 AWS에 위임한다. 반면 전국 서비스의 실행 기반은 Platform 팀이 공통 네트워크·보안·관측·장애 대응 기준을 발전시키며 운영할 수 있도록, AWS가 정한 Auto Mode의 관리 범위 밖에 둔다.
+
+이는 AWS 관리형 서비스를 배제하는 판단이 아니다. Control Plane과 Managed Node Group의 Node 생명주기 절차는 계속 EKS에 맡기면서, V3 서비스에 필요한 Data Plane의 운영 기준과 확장 선택권은 팀이 유지하는 책임 분리다.
