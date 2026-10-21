@@ -14,6 +14,7 @@
 6. [EKS Optimized AMI와 Node 초기화](#eks-optimized-ami-node-init)
 7. [User Data·Bootstrap·nodeadm](#user-data-bootstrap-nodeadm)
 8. [Karpenter](#karpenter)
+9. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
 
 ---
 
@@ -405,6 +406,34 @@ Karpenter: 조건에 맞는 EC2를 생성
 
 여러 NodePool이 같은 Private Subnet, Security Group, IAM Role을 공유한다면 하나의 EC2NodeClass를 함께 참조할 수 있다. EC2NodeClass는 Subnet이나 Security Group을 새로 생성하지 않고, VPC 설계에서 이미 만든 자원을 태그나 ID로 선택한다.
 
+### Launch Template과 EC2NodeClass의 역할 차이
+
+둘 다 EC2 Node를 만드는 설정처럼 보이지만, 사용하는 주체와 적용 대상이 다르다.
+
+| 구분 | Launch Template | EC2NodeClass |
+| --- | --- | --- |
+| 리소스 종류 | AWS EC2 리소스 | Kubernetes 리소스(CRD) |
+| 주 사용 주체 | Managed Node Group의 Auto Scaling Group | 직접 설치한 Karpenter |
+| 적용 대상 | Managed Node Group이 만드는 EC2 Node | Karpenter가 Pending Pod에 대응해 만드는 EC2 Node |
+| 설정 범위 | AMI, User Data, 인스턴스 유형, 디스크, Security Group 등 EC2 부팅 사양 | Subnet, Security Group, IAM Role, AMI 선택 조건, 디스크 등 Karpenter Node 인프라 조건 |
+| 설정 방식 | AWS Console·CLI·Terraform 등으로 Template 버전 관리 | Kubernetes YAML로 Cluster에 적용 |
+
+```text
+Managed Node Group
+  우리가 만든 Launch Template
+      ↓
+  EKS가 ASG를 통해 정해진 Node Group의 EC2를 생성
+
+직접 설치한 Karpenter
+  NodePool + EC2NodeClass
+      ↓
+  Karpenter가 Pending Pod 조건에 맞춰 별도 EC2 Node를 생성
+```
+
+Managed Node Group은 `EC2NodeClass`를 읽지 않고, Karpenter는 일반적으로 사용자가 만든 Launch Template을 직접 읽지 않는다. Karpenter는 EC2NodeClass를 바탕으로 EC2 생성에 필요한 내부 설정을 구성한다.
+
+따라서 같은 Cluster에서 Managed Node Group과 Karpenter를 함께 사용하더라도 설정은 공유되지 않는다. 상시 최소 용량을 담당하는 Managed Node Group Node에는 Launch Template이 적용되고, Karpenter가 추가로 만든 확장 Node에는 NodePool·EC2NodeClass가 적용된다.
+
 ### Node 정리와 Pod 가용성
 
 Pod가 종료되어 빈 Node가 생기거나 여러 Pod를 더 적은 Node로 옮길 수 있으면, Karpenter는 불필요한 Node를 정리하는 Consolidation을 수행할 수 있다.
@@ -427,4 +456,38 @@ NodePool: Worker 전용 Taint 설정
 NodePool 총 CPU 상한 도달 또는 조건에 맞는 EC2 공급 부족
 → 추가 Node 생성 불가
 ```
+
+---
+
+<a id="eks-auto-mode-node-operations"></a>
+
+## 9. EKS Auto Mode Node 접근과 장애 분석
+
+EKS Auto Mode의 Node는 일반 EC2처럼 접속해 수정하는 서버가 아니라, AWS가 생성·패치·교체하는 관리형 실행 기반이다. 팀은 Pod와 NodePool·NodeClass 정책을 관리하고, Node 내부 운영은 AWS의 진단 경로를 통해 확인한다.
+
+### 직접 할 수 없는 것과 확인할 수 있는 것
+
+| 구분 | Auto Mode에서 가능한 범위 |
+| --- | --- |
+| 직접 접속·변경 | SSH·SSM 접속, Host OS 패키지 설치, Custom AMI·User Data·`kubelet` 설정 변경은 불가 |
+| Kubernetes 상태 확인 | `kubectl get nodes`, Pod·Node Event, Node Condition으로 Node 상태와 스케줄링 문제 확인 |
+| Node 로그·패킷 수집 | `NodeDiagnostic`으로 Node 로그 또는 네트워크 패킷을 수집해 S3에서 확인 |
+| 부팅·커널 오류 확인 | EC2 Console Output 조회 |
+| kubelet 로그 확인 | `kubectl debug node`로 Debug Pod를 실행해 `journalctl` 등으로 확인 |
+| 네트워크 경로 확인 | VPC Reachability Analyzer로 통신 경로 확인 |
+
+따라서 Auto Mode에서도 Node 장애 원인을 전혀 볼 수 없는 것은 아니다. 다만 SSH로 들어가 설정을 바꾸거나 도구를 설치해 해결하는 대신, 진단 결과를 바탕으로 Pod 정책을 수정하거나 Node 교체를 기다리는 운영 모델이다.
+
+### 패치 대신 교체하는 이유와 대가
+
+AWS는 보안 패치와 Node 구성요소 갱신을 기존 Node에 직접 적용하기보다, 새 Node를 만들고 Pod를 옮긴 뒤 기존 Node를 제거하는 방식으로 처리한다. 이렇게 하면 서로 다른 패치 상태의 Node가 오래 남는 문제를 줄이고, 문제가 생긴 Node를 원래 상태로 되돌리는 대신 새 실행 기반으로 교체할 수 있다.
+
+| 교체 기반 운영의 장점 | 함께 고려할 대가 |
+| --- | --- |
+| OS·Runtime·보안 패치 상태를 새 Node로 통일 | Pod를 옮길 여유 Node 용량이 필요 |
+| 불량 Node를 수리하는 절차보다 일관된 교체 절차 사용 | Pod 재시작, 이미지 Pull, 초기화 시간만큼 전환 지연 발생 가능 |
+| 오래된 Node에 설정 변경이 누적되는 문제 감소 | SSE처럼 장시간 연결을 가진 Pod는 종료 유예와 재연결 처리가 필요 |
+| Node 최대 수명을 두어 오래된 소프트웨어 잔류를 방지 | PDB가 너무 엄격하면 교체가 지연되고, Replica·Pod 분산이 부족하면 서비스 중단 위험 |
+
+즉 Node 교체는 Application 가용성을 자동으로 보장하지 않는다. Replica 수, Readiness Probe, 종료 유예 시간, PDB, Pod 분산을 함께 설계해야 교체 중에도 사용자 요청을 계속 처리할 수 있다.
 
