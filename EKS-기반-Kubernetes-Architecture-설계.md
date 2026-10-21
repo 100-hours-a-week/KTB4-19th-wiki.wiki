@@ -129,9 +129,15 @@ EKS Private Endpoint → EKS Control Plane
 
 ## 4. Worker Node 실행 방식 비교
 
-EKS는 Control Plane을 AWS가 관리하지만, Application Pod가 실행되는 Worker Node의 생성·업데이트·확장 방식은 별도로 선택해야 한다.
+### V3의 선택
 
-V3의 Platform 팀은 여러 Application의 배포, 환경별 접근 권한, Node 자원 기준과 장애 대응 기준을 운영한다. 따라서 각 방식이 Platform 팀에 어떤 제어 범위와 책임을 추가하는지 비교한다.
+V3는 **Managed Node Group + Karpenter**로 Worker Node를 운영한다.
+
+API·SSE와 Cluster 운영 구성요소의 최소 용량은 Managed Node Group으로 유지한다. 트래픽·연결 수·작업량 증가로 새 Pod가 기존 Node에 배치되지 못하면, Karpenter가 API·SSE·Worker·정기 작업·향후 GPU Embedding에 필요한 Node를 생성·정리한다.
+
+이 방식은 EKS의 Node 생명주기 관리 절차를 활용하면서, Platform 팀이 V3 특성에 맞는 Node 배치·확장 기준을 구성할 수 있다.
+
+아래에서는 각 방식의 차이와 이 선택의 근거를 정리한다.
 
 ### 4.1. Self-managed Node Group
 
@@ -152,7 +158,7 @@ Self-managed Node Group은 EKS Control Plane을 사용하면서, Worker Node EC2
 
 Self-managed 방식은 Worker Node 자체를 세밀하게 제어해야 할 때 적합하다. 그러나 현재 V3에서 중요한 것은 Node 내부를 변경하는 것보다, API·SSE·Worker·배치의 서로 다른 실행 특성에 맞춰 안정적으로 Node를 운영하는 것이다.
 
-따라서 Self-managed 방식이 제공하는 제어 범위가 현재 요구사항에 필요한지는 Managed Node Group, Auto Mode, Fargate와 비교해 판단한다.
+V3는 Node 생명주기를 직접 구성하는 대신, Managed Node Group의 관리 절차와 Karpenter 확장을 사용한다. 따라서 Self-managed 방식의 세밀한 제어 범위는 현재 기본 운영 방식에 포함하지 않는다.
 
 ### 4.2. Managed Node Group
 
@@ -168,9 +174,35 @@ Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scalin
 
 Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장하는 기능은 아니다. Pod가 Node 부족으로 Pending 상태가 되는 상황에 대응하려면 별도의 Node Auto Scaling 방식을 함께 선택해야 한다.
 
-V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되지 않았고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. AWS GPU Node가 필요해질 경우에도 Managed Node Group은 GPU용 Node Group을 별도로 구성할 수 있다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용할 수 있는 Managed Node Group은 V3의 유력한 후보로 본다.
+V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되지 않았고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. AWS GPU Node가 필요해질 경우에도 Managed Node Group은 GPU용 Node Group을 별도로 구성할 수 있다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용하는 Managed Node Group을 V3의 기본 실행 기반으로 선택한다.
 
-### 4.3. EKS Auto Mode
+### 4.3. Karpenter 기반 Node 확장
+
+Managed Node Group은 API·SSE와 Cluster 운영 구성요소가 항상 실행될 최소 Node 용량을 유지한다. 그러나 트래픽·SSE 연결 수·작업량이 증가해 새 Pod를 기존 Node에 배치하지 못하면, 별도의 Node Auto Scaling 방식이 필요하다.
+
+Karpenter는 배치되지 못한 Pending Pod를 확인하고, Pod의 CPU·Memory·GPU·Label·Taint 조건과 NodePool 정책에 맞는 EC2 Node를 생성한다.
+
+```text
+API·SSE·Worker·정기 작업의 Pod 증가
+        ↓
+기존 Node에 배치할 공간 부족
+        ↓
+Pending Pod 발생
+        ↓
+Karpenter가 필요한 Node 생성
+        ↓
+Pod 배치
+        ↓
+수요 감소 시 불필요한 Node 정리
+```
+
+따라서 Karpenter는 Worker·배치 전용이 아니다. API 요청량, SSE 연결 수, Worker 작업량 등 어떤 원인으로든 Pod 수가 늘어 Node가 부족해지면 해당 Pod 조건에 맞춰 확장한다.
+
+V3에서는 Managed Node Group이 기본 용량을 유지하고, Karpenter가 초과 수요를 수용한다. Worker·정기 작업·향후 GPU Embedding은 필요한 인스턴스 사양이 크게 달라질 수 있으므로, NodePool을 분리해 별도 확장 정책을 적용할 수 있다.
+
+Karpenter의 NodePool·EC2NodeClass, Node 생성·정리 동작은 [[Kubernetes 운영 기반 개념 정리#karpenter]]에 별도로 정리한다.
+
+### 4.4. EKS Auto Mode
 
 EKS Auto Mode는 EKS Control Plane 관리 범위를 Worker Node와 핵심 Data Plane 구성요소까지 넓힌 방식이다. Managed Node Group과 달리 Node를 만들기 위한 AMI·OS·Bootstrap 설정을 팀이 직접 정하지 않는다.
 
@@ -198,7 +230,7 @@ NodeClass는 Auto Mode에서 Platform 팀이 사용하는 **관리형 Launch Tem
 | AWS가 결정하는 범위 | 팀이 선택한 사양을 기준으로 ASG·EC2 생성 절차 지원 | AMI·OS·Runtime·Bootstrap·내부 Launch Template·Node 교체 |
 | 확장 Controller | Cluster 안에 설치한 Karpenter를 팀이 운영 | AWS 관리형 Karpenter 기반을 AWS가 운영 |
 
-직접 설치한 Karpenter의 NodePool·EC2NodeClass와 Node 생성 흐름은 [[Kubernetes 운영 기반 개념 정리#karpenter]]에 별도로 정리한다.
+Auto Mode도 Karpenter 기반으로 Pending Pod에 맞춰 Node를 확장한다. 다만 일반 EKS에서는 Cluster 안의 Karpenter Controller를 팀이 설치·업데이트·관측하고, Auto Mode에서는 AWS 관리 영역의 실행 기반이 이를 담당한다. 따라서 Auto Mode에서는 NodePool·NodeClass로 Node 조건을 정할 수 있지만, Controller와 Node 내부 구성은 AWS 관리 범위에 속한다.
 
 #### AWS가 함께 관리하는 Data Plane 구성요소
 
@@ -256,7 +288,7 @@ V3에서 필요한 운영 범위와 Auto Mode의 제약을 비교하면 다음�
 
 결과적으로 Control Plane과 Managed Node Group의 Node 생명주기 절차는 계속 EKS에 맡기면서, V3 서비스에 필요한 Data Plane의 운영 기준과 확장 선택권은 팀이 가지고 있는것이 옳다고 본다.
 
-### 4.4. EKS Fargate
+### 4.5. EKS Fargate
 
 EKS Fargate는 EC2 Worker Node를 구성하지 않고, Fargate Profile 조건에 맞는 Pod마다 AWS가 전용 실행 환경을 제공하는 방식이다.
 
