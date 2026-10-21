@@ -23,7 +23,7 @@ V3의 목표는 V2의 AWS 기반 구성요소를 모두 Kubernetes 안으로 옮
 | VPC | 기존 V2 VPC를 재사용한다. `/16` CIDR을 사용하므로 EKS Node와 Pod를 수용할 IP 공간은 충분하다고 본다. |
 | MySQL | Kubernetes Pod로 이전하지 않고 기존 Cluster 밖의 데이터 계층으로 유지한다. 이미 구축한 MySQL 운영 구조를 EKS 안으로 다시 옮겨 복제·백업·복구 책임을 늘리지 않는다. |
 | 상태·메시지·파일 | Valkey, SQS, S3는 Cluster 밖의 AWS 구성요소로 유지한다. |
-| AI | AI Service와 RunPod 실행 환경은 AI 팀의 외부 서비스로 유지한다. EKS Application은 이를 호출한다. |
+| AI | AI API·문서 Embedding 처리·Qdrant는 AWS 내부 구성요소로 유지한다. 모델 추론과 GPU 실행은 RunPod 외부 환경을 호출하며, 향후 AWS GPU 실행 필요 여부는 별도로 판단한다. |
 | Frontend | S3 기반 정적 Frontend 제공 방식을 유지한다. |
 | Application 실행 | ECS Fargate의 API·Document Worker 실행 영역을 EKS의 `resident-api`, `manager-api`, `sse-connection`, `operation-worker`, 정기 작업으로 전환한다. |
 
@@ -147,7 +147,7 @@ Self-managed Node Group은 EKS Control Plane을 사용하면서, Worker Node EC2
 | --- | --- |
 | 자체 AMI와 보안 에이전트, 초기화 스크립트 사용 | 별도 자체 AMI 또는 필수 에이전트 요구사항 없음 |
 | Linux 커널·네트워크·`containerd` 설정 변경 | 표준 Linux·`containerd`·Amazon VPC CNI 기반으로 시작 가능 |
-| GPU·특수 인스턴스·특수 네트워크 구성 | AI 모델과 GPU 실행은 AI 팀의 RunPod 환경에서 담당 |
+| GPU·특수 인스턴스·특수 네트워크 구성 | 현재 GPU 실행은 RunPod을 호출하며, AWS GPU Node 도입 여부는 아직 확정하지 않음 |
 | Node 생성·교체 방식을 자체 자동화 체계로 통제 | 기존 Node 운영 자동화 체계 없음 |
 
 Self-managed 방식은 Worker Node 자체를 세밀하게 제어해야 할 때 적합하다. 그러나 현재 V3에서 중요한 것은 Node 내부를 변경하는 것보다, API·SSE·Worker·배치의 서로 다른 실행 특성에 맞춰 안정적으로 Node를 운영하는 것이다.
@@ -168,7 +168,7 @@ Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scalin
 
 Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장하는 기능은 아니다. Pod가 Node 부족으로 Pending 상태가 되는 상황에 대응하려면 별도의 Node Auto Scaling 방식을 함께 선택해야 한다.
 
-V3는 자체 AMI·커널·GPU·특수 Node 초기화 요구사항이 없고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용할 수 있는 Managed Node Group은 V3의 유력한 후보로 본다.
+V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되지 않았고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. AWS GPU Node가 필요해질 경우에도 Managed Node Group은 GPU용 Node Group을 별도로 구성할 수 있다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용할 수 있는 Managed Node Group은 V3의 유력한 후보로 본다.
 
 ### 4.3. EKS Auto Mode
 
@@ -191,20 +191,20 @@ EKS Auto Mode
 
 NodeClass는 Auto Mode에서 Platform 팀이 사용하는 **관리형 Launch Template에 가까운 설정 창구**다. 그러나 Launch Template과 동일한 리소스는 아니다.
 
-| 구분 | Managed Node Group + 직접 Karpenter | EKS Auto Mode |
+| 구분 | 일반 EKS: Managed Node Group·직접 Karpenter | EKS Auto Mode |
 | --- | --- | --- |
 | Node 생성 정책 | Managed Node Group은 Launch Template, Karpenter Node는 NodePool·EC2NodeClass | NodePool·NodeClass |
 | 직접 지정 가능한 범위 | AMI·User Data·`kubelet` 옵션·OS 설정까지 가능 | Subnet·Security Group·Node IAM Role·디스크·네트워크 정책 |
 | AWS가 결정하는 범위 | 팀이 선택한 사양을 기준으로 ASG·EC2 생성 절차 지원 | AMI·OS·Runtime·Bootstrap·내부 Launch Template·Node 교체 |
 | 확장 Controller | Cluster 안에 설치한 Karpenter를 팀이 운영 | AWS 관리형 Karpenter 기반을 AWS가 운영 |
 
-→ [[Kubernetes 운영 기반 개념 정리#karpenter]]
+직접 설치한 Karpenter의 NodePool·EC2NodeClass와 Node 생성 흐름은 [[Kubernetes 운영 기반 개념 정리#karpenter]]에 별도로 정리한다.
 
 #### AWS가 함께 관리하는 Data Plane 구성요소
 
 일반 EKS에서는 Node 외에도 VPC CNI, CoreDNS, EBS CSI, AWS Load Balancer Controller, Pod Identity Agent를 설치·업데이트하고 각 구성요소의 IAM 권한과 동작을 관리해야 한다. Auto Mode는 이 구성요소를 AWS 관리 방식으로 제공한다.
 
-| 구성요소 | Managed Node Group + 직접 Karpenter | EKS Auto Mode |
+| 구성요소 | 일반 EKS: Managed Node Group·직접 Karpenter | EKS Auto Mode |
 | --- | --- | --- |
 | Pod 네트워크 | `aws-node` VPC CNI Add-on을 설치·업데이트하고 설정 관리 | AWS 내장 네트워크 기능이 Pod IP·ENI·Prefix 관리 |
 | Cluster DNS | CoreDNS Deployment의 Replica·업데이트 관리 | Node의 AWS 관리 DNS 서비스 사용 |
@@ -255,3 +255,102 @@ V3에서 필요한 운영 범위와 Auto Mode의 제약을 비교하면 다음�
 따라서 V3 초기 Data Plane의 기본 방식으로 EKS Auto Mode를 도입하는 것은 적절하지 않다고 판단했다. EKS 선택으로 Control Plane의 고가용성·복구·버전 관리 부담을 AWS에 위임하였다. 반면 전국 서비스의 실행 기반은 Platform 팀이 공통 네트워크·보안·관측·장애 대응 기준을 발전시키며 운영할 수 있도록, AWS가 정한 Auto Mode의 관리 범위에 두지 않기로 하였다.
 
 결과적으로 Control Plane과 Managed Node Group의 Node 생명주기 절차는 계속 EKS에 맡기면서, V3 서비스에 필요한 Data Plane의 운영 기준과 확장 선택권은 팀이 가지고 있는것이 옳다고 본다.
+
+### 4.4. EKS Fargate
+
+EKS Fargate는 EC2 Worker Node를 구성하지 않고, Fargate Profile 조건에 맞는 Pod마다 AWS가 전용 실행 환경을 제공하는 방식이다.
+
+Managed Node Group에서는 여러 Pod가 하나의 EC2 Node 자원을 공유한다. 반면 Fargate는 Pod마다 CPU·Memory·네트워크가 분리된 실행 환경을 만든다.
+
+```text
+Managed Node Group
+EC2 Worker Node
+ ├─ resident-api Pod
+ ├─ manager-api Pod
+ └─ operation-worker Pod
+
+EKS Fargate
+Fargate 실행 환경 1 ─ resident-api Pod
+Fargate 실행 환경 2 ─ manager-api Pod
+Fargate 실행 환경 3 ─ operation-worker Pod
+```
+
+#### Fargate Profile로 실행 대상 지정
+
+Fargate는 Namespace와 Label 조건을 가진 Fargate Profile로 실행 대상을 정한다.
+
+```text
+Fargate Profile
+  namespace: prod
+  label: workload=api
+        ↓
+prod Namespace의 workload=api Pod만 Fargate 실행
+```
+
+조건에 맞지 않는 Pod는 Fargate에서 실행되지 않는다. Profile은 수정할 수 없으므로, 조건을 변경하려면 새 Profile을 만들고 기존 Profile을 교체해야 한다.
+
+#### Node 운영을 없애는 대신 Pod 단위로 실행
+
+| 구분 | Managed Node Group | EKS Fargate |
+| --- | --- | --- |
+| 실행 단위 | 여러 Pod를 수용하는 EC2 Node | Pod 하나당 전용 실행 환경 |
+| Node 운영 | Node Group·AMI·OS 패치·교체 정책 관리 | AWS가 실행 환경 생성·패치·교체 |
+| Node 확장 | Cluster Autoscaler·Karpenter 등 별도 선택 | Pod 생성 시 AWS가 Pod 전용 실행 환경 생성 |
+| 자원 배치 | 여러 Pod를 하나의 Node에 배치해 여유 자원 공유 가능 | Pod별로 독립 실행되어 Node Packing 없음 |
+| Node 접근 | EC2·SSM 등 운영 방식 선택 가능 | Host 접근 불가 |
+
+Fargate에서는 Node Group이나 Karpenter를 설치해 Node 수를 늘릴 필요가 없다. HPA가 API Pod 수를 늘리면, 새 Pod마다 Fargate 실행 환경이 생성된다.
+
+#### Pod 자원 요청과 비용
+
+Fargate는 Pod의 CPU·Memory `requests`를 기준으로 실행 환경 크기를 정한다. 컨테이너들의 요청량에 Kubernetes 구성요소 운영을 위한 Memory가 추가되고, AWS가 제공하는 CPU·Memory 조합 중 더 큰 단위로 실행된다.
+
+```text
+Pod Container의 CPU·Memory requests
+        ↓
+Fargate 내부 kubelet·kube-proxy·containerd 운영 Memory 추가
+        ↓
+지원되는 Fargate CPU·Memory 조합으로 반올림
+        ↓
+실제 실행 용량과 비용 결정
+```
+
+따라서 Fargate에서는 `requests`를 실제 필요량보다 크게 설정하면 Pod마다 유휴 자원 비용이 발생한다. 여러 Pod가 하나의 Node의 여유 자원을 함께 활용할 수 있는 Managed Node Group과 차이가 있다.
+
+#### 실행·저장소·네트워크 제약
+
+| 영역 | Fargate 제약 | V3에서 확인할 점 |
+| --- | --- | --- |
+| Node 기능 | SSH·SSM, Privileged Container, `HostNetwork`, `HostPort` 사용 불가 | Host 수준 보안·관측·디버깅 도구가 필요한가 |
+| DaemonSet | 사용자 DaemonSet 실행 불가 | Node Exporter, 보안 Agent, 자체 Log Agent 등을 Node마다 배포할 수 없음 |
+| 저장소 | EBS Volume 연결 불가. 임시 저장소 또는 EFS Static Volume 사용 | MySQL·Valkey·S3는 Cluster 밖에 있으므로 API 실행에는 직접 제약이 적음 |
+| 네트워크 | Amazon VPC CNI 기반이며 대체 CNI 사용 불가 | Calico·Cilium 등 CNI 선택 범위가 제한됨 |
+| 배치 | `topologySpreadConstraints` 미지원, Node Label·Taint 기반 분리 불가 | API·SSE·Worker를 Node 단위로 분리하거나 균등 분산하기 어려움 |
+| 가속기 | GPU 미지원 | AWS 내부에서 Embedding 모델을 GPU로 실행하게 되면 해당 Workload에는 사용할 수 없음 |
+
+Fargate Pod는 Private Subnet에서 실행되며, ALB·NLB는 Pod IP를 Target으로 연결할 수 있다. 따라서 일반 HTTP API를 ALB 뒤에서 실행하는 구조 자체는 가능하다.
+
+#### V3 Workload에 적용할 때의 고려 사항
+
+| Workload | Fargate에서 가능한 점 | 고려할 제약 |
+| --- | --- | --- |
+| `resident-api`·`manager-api` | HPA로 Pod를 늘리고, Pod 단위로 격리 가능 | Replica마다 전용 실행 비용이 발생 |
+| `sse-connection` | 장시간 연결을 유지하는 Pod 실행 가능 | 연결 Pod마다 CPU·Memory 실행 환경이 계속 유지되어 비용과 자원 효율을 확인해야 함 |
+| `operation-worker` | SQS 처리 Worker Pod 실행 가능 | Worker와 API를 같은 Node에 효율적으로 배치하거나, Worker 전용 Node 정책을 적용할 수 없음 |
+| 정기 작업 | Job·CronJob 실행 가능 | 완료된 Job Pod를 정리하지 않으면 Fargate 실행 비용이 계속 발생 |
+| Cluster 운영 구성요소 | 일부 일반 Pod는 실행 가능 | DaemonSet을 전제로 하는 보안·관측 구성요소는 사용할 수 없음 |
+
+#### V3 팀 상황과의 적합성 검토
+
+V2는 소수 인력이 Host·OS 운영을 줄이기 위해 ECS Fargate를 선택했다. EKS Fargate도 Node Group·AMI·OS 패치를 직접 운영하지 않는다는 장점이 있다.
+
+> **현재 판단**
+>
+> V3의 기본 Data Plane은 Node 배치·확장·네트워크·보안·관측 기준을 Platform 팀이 구성할 수 있는 방식으로 운영한다. 따라서 API·SSE·Worker·AWS GPU Workload의 기본 실행 방식으로 Fargate를 사용하지 않는다.
+
+| 구분 | 실행 방향 | 이유 |
+| --- | --- | --- |
+| API·SSE·Worker·GPU Workload | Node 기반 실행 방식 | Pod 배치·확장, DaemonSet 도구, CNI·NetworkPolicy, GPU Node 정책을 함께 운영해야 한다. |
+| 짧게 실행되고 종료되는 작업 | Fargate 병행 후보 | 전용 Node를 계속 유지하지 않아도 된다. 다만 기존 Node의 여유 자원과 Pod별 Fargate 비용을 비교한다. |
+
+예를 들어 매일 정해진 시각에 실행 후 종료되는 집계·정산·일회성 후처리 작업은 Fargate Profile로 분리할 수 있다. 단순히 정기 작업이라는 이유만으로 선택하지 않고, 실행 시간·자원 요청량·기존 Node 여유 용량을 기준으로 판단한다.
