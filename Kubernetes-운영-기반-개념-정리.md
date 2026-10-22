@@ -12,8 +12,9 @@
 4. [ENI와 CNI](#eni-cni)
 5. [네트워크 접근과 Kubernetes 권한](#network-access-kubernetes-auth)
 6. [Managed Node Group: Node 생성·초기화·표준 AMI](#managed-node-group-details)
-7. [Karpenter](#karpenter)
-8. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
+7. [Cluster Autoscaler와 Karpenter 비교](#cluster-autoscaler-karpenter-comparison)
+8. [Karpenter](#karpenter)
+9. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
 
 ---
 
@@ -265,9 +266,95 @@ AWS IAM Authenticator는 운영자가 Node에 SSH·SSM으로 접속하도록 권
 
 ---
 
+<a id="cluster-autoscaler-karpenter-comparison"></a>
+
+## 7. Cluster Autoscaler와 Karpenter 비교
+
+Cluster Autoscaler와 Karpenter는 모두 기존 Node에 배치할 수 없는 Pending Pod가 생겼을 때 Cluster의 Node 용량을 늘리는 도구다. 둘 다 HPA·KEDA처럼 Pod 수를 늘리는 도구는 아니다.
+
+```text
+HPA·KEDA 또는 Deployment
+    ↓ Pod 수 증가
+Kubernetes Scheduler
+    ↓ 기존 Node에 배치 실패
+Pending Pod
+    ↓
+Cluster Autoscaler 또는 Karpenter가 Node 용량 확장
+```
+
+### Cluster Autoscaler: 기존 Node Group의 수를 조절
+
+Cluster Autoscaler는 새 Node 유형을 직접 고르지 않는다. 미리 만든 Managed Node Group 또는 Self-managed Node Group의 Auto Scaling Group을 찾아, 해당 ASG의 `desired` Node 수를 `min`과 `max` 범위 안에서 변경한다.
+
+```text
+api-node-group
+  인스턴스: m 계열
+  min 2 / desired 2 / max 10
+
+Pending API Pod
+    ↓
+Cluster Autoscaler
+    ↓
+api-node-group ASG의 desired: 2 → 3
+    ↓
+미리 정한 사양의 EC2 Node 생성
+```
+
+`max: 10`은 EC2 Node 10대를 미리 실행한다는 뜻이 아니다. 필요할 때 10대까지 늘릴 수 있는 해당 Node Group의 상한이다. Cluster Autoscaler는 이 상한을 넘어서거나, 별도로 정의하지 않은 사양의 Node를 만들 수 없다.
+
+여러 사양이 필요하면 Node Group도 미리 나눠야 한다.
+
+```text
+api-node-group       : 균형형 EC2, min 2 / max 10
+sse-node-group       : 메모리 중심 EC2, min 0 / max 10
+worker-node-group    : CPU 중심 EC2, min 0 / max 10
+gpu-node-group       : GPU EC2, min 0 / max 5
+```
+
+### Karpenter: Pending Pod 조건에 맞는 Node를 생성
+
+Karpenter는 ASG의 `desired` 수를 늘리는 대신, Pending Pod의 `requests`, GPU, Label·Taint, AZ, Volume 조건과 NodePool·EC2NodeClass 정책을 함께 확인해 필요한 EC2 Node를 직접 생성한다.
+
+```text
+GPU Embedding Pod
+  GPU·CPU·Memory·AZ 조건 필요
+    ↓
+Karpenter가 GPU NodePool 정책 확인
+    ↓
+조건을 충족하는 EC2 후보 선택·Node 생성
+    ↓
+Pod 배치
+```
+
+| 구분 | Cluster Autoscaler | Karpenter |
+| --- | --- | --- |
+| 확장 대상 | 기존 Node Group의 ASG `desired` 수 | Pod 조건에 맞춰 새 EC2 Node 생성 |
+| 인스턴스 사양 | Node Group을 만들 때 미리 정함 | NodePool 허용 범위 안에서 실행 시점에 선택 |
+| GPU·특수 사양 | GPU Node Group을 미리 별도 생성 | GPU NodePool 정책으로 필요한 Pod 발생 시 생성 |
+| 용량 상한 | 각 Node Group의 `max` | 각 NodePool의 CPU·Memory 등 `limits` |
+| 축소 방식 | ASG 범위 안에서 불필요한 Node 축소 | Consolidation으로 저활용 Node를 재배치·정리 가능 |
+
+### Managed Node Group `max`와 Karpenter `limits`는 역할이 다르다
+
+V3처럼 Cluster Autoscaler 없이 Karpenter를 쓰면, Pending Pod가 생겼다고 Managed Node Group의 `desired` 수가 자동으로 늘어나지 않는다. Karpenter가 별도 EC2 Node를 생성한다.
+
+```text
+Managed Node Group
+min 2 / desired 2 / max 3
+→ API·SSE·Karpenter Controller의 기본 용량과 Update·장애 교체 여유
+
+Karpenter NodePool
+limits.cpu / limits.memory / GPU 상한
+→ 피크 시 Karpenter가 만들 수 있는 탄력 Node의 총량 제한
+```
+
+따라서 Managed Node Group의 `max`는 피크 트래픽 전체를 수용하는 상한이 아니다. 기본 Node Group을 운영자가 조정하거나 Rolling Update·장애 교체를 할 때 필요한 작은 안전선이다. V3의 실제 피크 확장 상한은 NodePool `limits`, VPC Subnet IP·EC2 Service Quotas를 함께 기준으로 관리한다.
+
+---
+
 <a id="karpenter"></a>
 
-## 7. Karpenter
+## 8. Karpenter
 
 Karpenter는 기존 Node에 배치할 수 없는 Pod를 감지하고, 해당 Pod의 조건을 수용할 EC2 Worker Node를 생성·정리하는 Kubernetes Node 자동 확장 도구다.
 
@@ -493,7 +580,7 @@ NodePool 총 CPU 상한 도달 또는 조건에 맞는 EC2 공급 부족
 
 <a id="eks-auto-mode-node-operations"></a>
 
-## 8. EKS Auto Mode Node 접근과 장애 분석
+## 9. EKS Auto Mode Node 접근과 장애 분석
 
 EKS Auto Mode의 Node는 일반 EC2처럼 접속해 수정하는 서버가 아니라, AWS가 생성·패치·교체하는 관리형 실행 기반이다. 팀은 Pod와 NodePool·NodeClass 정책을 관리하고, Node 내부 운영은 AWS의 진단 경로를 통해 확인한다.
 
