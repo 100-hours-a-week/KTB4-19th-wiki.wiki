@@ -173,14 +173,14 @@ Self-managed Node Group은 EKS Control Plane을 사용하면서, Worker Node EC2
 
 | Self-managed Node의 제어 범위 | V3의 현재 조건 |
 | --- | --- |
-| 자체 AMI와 보안 에이전트, 초기화 스크립트 사용 | 별도 자체 AMI 또는 필수 에이전트 요구사항 없음 |
+| ASG·Node 등록·교체 절차까지 자체 자동화 체계로 통제 | 기존 Node 생명주기 자동화 체계 없음 |
 | Linux 커널·네트워크·`containerd` 설정 변경 | 표준 Linux·`containerd`를 사용하고, CNI·NetworkPolicy 방식은 이후 설계에서 결정 |
 | GPU·특수 인스턴스·특수 네트워크 구성 | Embedding Worker의 AWS GPU Node 실행을 가정하되, GPU NodePool·Node Group 구성은 이후 결정 |
-| Node 생성·교체 방식을 자체 자동화 체계로 통제 | 기존 Node 운영 자동화 체계 없음 |
+| EKS가 지원하지 않는 Node 생명주기·ASG 운영 방식을 직접 구현 | 현재 해당 요구사항 없음 |
 
-Self-managed 방식은 Worker Node 자체를 세밀하게 제어해야 할 때 적합하다. 그러나 현재 V3에서 중요한 것은 Node 내부를 변경하는 것보다, API·SSE·Worker·배치의 서로 다른 실행 특성에 맞춰 안정적으로 Node를 운영하는 것이다.
+Custom AMI·보안 Agent·초기화 스크립트는 Managed Node Group에서도 Launch Template을 연결해 구성할 수 있다. 따라서 이것만으로 Self-managed를 선택할 이유가 되지는 않는다.
 
-V3는 Node 생명주기를 직접 구성하는 대신, Managed Node Group의 관리 절차와 Karpenter 확장을 사용한다. 따라서 Self-managed 방식의 세밀한 제어 범위는 현재 기본 운영 방식에 포함하지 않는다.
+Self-managed 방식의 핵심 제어 범위는 ASG, Node 등록, 업데이트·Drain·교체 절차 자체를 팀이 직접 구성하는 데 있다. V3에는 이 생명주기 절차까지 자체 운영해야 할 요구가 없으므로, Node 내부 설정의 선택권은 유지하면서 반복적인 Node 생명주기 관리는 EKS에 맡긴다.
 
 ### 4.2. Managed Node Group
 
