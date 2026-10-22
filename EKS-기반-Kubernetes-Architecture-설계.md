@@ -4,6 +4,13 @@
 
 이 문서에서는 V2 구조에서 유지할 구성요소와 EKS로 이전할 실행 영역을 먼저 구분한다. 이후 개발·스테이징·운영 환경의 분리 범위, EKS 네트워크 기반, Control Plane 운영 경계, Worker Node와 Application 구조를 순서대로 설계한다.
 
+## 목차
+
+1. [전체 인프라·환경 구조](#architecture-overview)
+2. [EKS 네트워크 기반 구조](#network-foundation)
+3. [EKS Control Plane 운영 경계](#control-plane-boundary)
+4. [Worker Node 실행 방식 비교](#worker-node-options)
+
 ### 설계 참고
 
 Kubernetes와 EKS를 설계하며 확인하는 운영 기반 개념과 기술적 사실을 정리한다.
@@ -11,6 +18,8 @@ Kubernetes와 EKS를 설계하며 확인하는 운영 기반 개념과 기술적
 이 문서는 설계 판단을 위한 참고 자료이며, 실제 선택과 결정은 각 설계 문서에서 다룬다.
 
 → [Kubernetes 운영 기반 개념 정리](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)
+
+<a id="architecture-overview"></a>
 
 ## 1. 전체 인프라·환경 구조
 
@@ -57,6 +66,8 @@ Namespace, RBAC, ResourceQuota, 전용 Node Group으로 환경 간 영향을 충
 - 운영 환경에 더 강한 접근 격리와 변경 승인 절차가 요구되는 경우
 - 추가 Cluster의 비용과 운영 부담을 감당할 Platform 운영 역량이 확보된 경우
 
+<a id="network-foundation"></a>
+
 ## 2. EKS 네트워크 기반 구조
 
 V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하였다. V3에서는 전국 서비스의 민원·AI·SSE 흐름이 하나의 AZ 장애로 모두 멈추지 않도록, 계속 처리해야 하는 실행·통신 경로를 두 AZ에 분산한다.
@@ -84,6 +95,8 @@ ALB는 두 개를 만들지 않는다. 하나의 AWS 관리형 ALB가 두 AZ에 
 ### 다음 단계
 
 네트워크 기반을 정했으므로, 다음으로 EKS가 Control Plane에서 관리하는 범위와 V3 Platform 팀이 계속 결정해야 하는 운영 범위를 구분한다.
+
+<a id="control-plane-boundary"></a>
 
 ## 3. EKS Control Plane 운영 경계
 
@@ -127,6 +140,8 @@ EKS Private Endpoint → EKS Control Plane
 관리용 EC2는 EKS 관리 도구를 실행하는 경유지일 뿐이다. Platform 운영자는 공용 계정을 사용하지 않고, 개인 IAM 계정의 SSM 접근 권한으로 관리 세션을 시작한다. 이후 Cluster 안에서 수행할 수 있는 조회·변경 범위는 EKS Access Entry와 Kubernetes RBAC으로 별도로 제한한다.
 
 이 선택으로 Public API의 인터넷 노출과 Client VPN의 상시 Endpoint·연결 비용을 피한다. 대신 운영자는 관리용 EC2를 경유해야 하며, 여러 Private 운영 도구를 다수의 운영자가 일상적으로 사용하게 되면 Client VPN 도입을 다시 검토한다.
+
+<a id="worker-node-options"></a>
 
 ## 4. Worker Node 실행 방식 비교
 
