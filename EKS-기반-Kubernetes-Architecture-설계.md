@@ -10,7 +10,7 @@ Kubernetes와 EKS를 설계하며 확인하는 운영 기반 개념과 기술적
 
 이 문서는 설계 판단을 위한 참고 자료이며, 실제 선택과 결정은 각 설계 문서에서 다룬다.
 
-→ [Kubernetes 운영 기반 개념 정리 — EKS·Kubernetes 운영 개념 참고](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)
+→ [Kubernetes 운영 기반 개념 정리](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)
 
 ## 1. 전체 인프라·환경 구조
 
@@ -214,11 +214,6 @@ Pod 배치
 V3에서는 Managed Node Group이 기본 용량을 유지하고, Karpenter가 초과 수요를 수용한다. Worker·정기 작업·GPU Embedding은 필요한 인스턴스 사양이 크게 달라질 수 있으므로, NodePool을 분리해 별도 확장 정책을 적용할 수 있다.
 
 #### V3의 선택 근거
-
-```text
-기본 용량  → Managed Node Group
-초과 수요  → Karpenter
-```
 
 Cluster Autoscaler를 사용하면 API·SSE·Worker·GPU별 Node Group의 인스턴스 사양과 최대 수를 미리 정해야 한다. 현재는 Workload별 Requests·Limits와 GPU·CPU·Memory 요구량이 확정되지 않아, 이 구조를 초기에 고정하면 사용하지 않는 Node Group과 유휴 용량이 생길 수 있다.
 
