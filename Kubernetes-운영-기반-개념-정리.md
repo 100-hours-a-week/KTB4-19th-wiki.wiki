@@ -11,10 +11,9 @@
 3. [Kubernetes API Endpoint](#kubernetes-api-endpoint)
 4. [ENI와 CNI](#eni-cni)
 5. [네트워크 접근과 Kubernetes 권한](#network-access-kubernetes-auth)
-6. [EKS Optimized AMI와 Node 초기화](#eks-optimized-ami-node-init)
-7. [User Data·Bootstrap·nodeadm](#user-data-bootstrap-nodeadm)
-8. [Karpenter](#karpenter)
-9. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
+6. [Managed Node Group: Node 생성·초기화·표준 AMI](#managed-node-group-details)
+7. [Karpenter](#karpenter)
+8. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
 
 ---
 
@@ -99,8 +98,6 @@ X-ENI Private IP
 EKS Control Plane
 ```
 
-V3에서 선택한 접근 방식과 운영자 경로는 [[EKS 기반 Kubernetes Architecture 설계]]의 `Kubernetes API Endpoint 접근 방식`에서 다룬다.
-
 ---
 
 <a id="eni-cni"></a>
@@ -123,9 +120,7 @@ Customer VPC Private Subnet
       └─ Pod B IP
 ```
 
-Amazon VPC CNI는 Pod IP 할당을 담당한다. Calico 또는 Cilium은 CNI 자체를 교체하는 방식으로 사용할 수 있고, Calico를 NetworkPolicy 적용 전용으로 추가해 Amazon VPC CNI의 Pod IP 할당 방식을 유지할 수도 있다.
-
-V3의 CNI·NetworkPolicy 최종 선택은 이후 CNI·핵심 Add-on 설계에서 결정한다.
+Amazon VPC CNI는 Worker Node의 ENI에서 Pod IP를 할당하고, Pod 네트워크를 구성한다. `aws-node`라는 DaemonSet이 각 EC2 Worker Node에서 이 역할을 수행한다.
 
 ---
 
@@ -157,11 +152,13 @@ Access Policy와 RBAC을 함께 부여하면 권한은 합쳐진다. 따라서 �
 
 ---
 
-<a id="eks-optimized-ami-node-init"></a>
+<a id="managed-node-group-details"></a>
 
-## 6. EKS Optimized AMI와 Node 초기화
+## 6. Managed Node Group: Node 생성·초기화·표준 AMI
 
-EKS Optimized AMI는 AWS가 EKS Worker Node 실행에 맞춰 제공하는 EC2 이미지다. Self-managed Node와 Managed Node Group 모두 이 AMI를 사용할 수 있다.
+Managed Node Group은 EKS가 Node 생성·등록·교체 절차를 관리하고, Platform 팀은 어떤 Node를 어떤 기준으로 쓸지 결정하는 방식이다. 이때 표준 EKS Optimized AMI, Node IAM Role, Bootstrap이 어떻게 연결되는지 알아야 Managed Node Group의 관리 범위가 명확해진다.
+
+EKS Optimized AMI는 AWS가 EKS Worker Node 실행에 맞춰 제공하는 EC2 이미지다. Self-managed Node도 사용할 수 있지만, Managed Node Group에서는 EKS가 이 표준 실행 환경을 기준으로 Node 생명주기 절차를 지원한다.
 
 ```text
 EKS Optimized AMI
@@ -180,6 +177,16 @@ EKS Optimized AMI
 | AWS IAM Authenticator | EC2에 부착된 IAM Role을 이용해 EKS 인증에 참여 |
 | `nodeadm` | 부팅 과정에서 Node 기본 설정과 Cluster 등록 준비를 처리하는 EKS 도구 |
 
+`containerd`는 Kubernetes 표준 CRI를 따르는 컨테이너 런타임이므로 일반적인 Kubernetes Workload와는 대체로 호환된다. 다만 실제 Node 운영에서는 `kubelet` 버전, `containerd` 설정, cgroup 드라이버, Linux 보안 패치가 함께 맞아야 한다. EKS Optimized AMI의 의미는 `containerd` 하나를 제공하는 데 있지 않고, AWS가 검증한 이 실행 조합을 함께 제공하는 데 있다.
+
+Linux kernel은 OS가 CPU·Memory·파일시스템·네트워크 장치와 컨테이너 격리를 처리하는 가장 아래 계층이다. 표준 EKS Optimized AMI에서는 AMI 계열이 포함한 Amazon Linux kernel과 기본 설정을 사용한다. 팀이 보통 kernel 버전을 직접 고르지는 않는다.
+
+| 요구사항 | 검토할 AMI·Kernel 방향 |
+| --- | --- |
+| 일반 API·SSE·Worker | 표준 EKS Optimized AMI의 기본 kernel 사용 |
+| NVIDIA GPU·AI 가속기 | GPU 드라이버가 포함된 Accelerated EKS Optimized AMI 검토 |
+| 특수 네트워크 드라이버·Host 보안 에이전트·별도 kernel 설정 | Custom AMI 또는 별도 Node Group 검토 |
+
 EKS Optimized AMI에는 특정 EKS Cluster의 이름, API Endpoint, CA 인증서 정보가 미리 고정되어 있지 않다. 같은 AMI를 여러 EKS Cluster에서 재사용할 수 있어야 하기 때문이다.
 
 AMI에는 Worker Node로 동작하기 위한 공통 구성만 들어 있고, 어느 Cluster의 Node인지에 관한 정보는 EC2 생성 시점에 별도로 전달한다.
@@ -188,13 +195,25 @@ AMI 릴리스에는 Kubernetes 버전에 맞는 `kubelet`, `containerd`, Linux k
 
 > EKS Optimized AMI는 표준 Worker Node 실행 환경을 제공한다.
 >
-> 별도 커널 설정, 보안 에이전트, 특수 런타임, GPU 드라이버 등이 필요하면 커스텀 AMI 또는 가속화 AMI를 검토한다.
+> 별도 kernel 설정, 보안 에이전트, 특수 런타임, GPU 드라이버 등이 필요하면 Custom AMI 또는 Accelerated AMI를 검토한다.
+
+### CNI·NetworkPolicy 선택권
+
+Managed Node Group에서 표준 EKS Optimized AMI를 쓴다고 해서 Amazon VPC CNI만 사용해야 하는 것은 아니다. AMI는 Node 실행 환경이고, CNI는 Pod 네트워크를 구성하는 별도 Add-on이기 때문이다.
+
+| 선택 | 의미 |
+| --- | --- |
+| Amazon VPC CNI만 사용 | Pod IP를 VPC IP·ENI 기반으로 할당 |
+| VPC CNI + Calico·Cilium 정책 전용 | IP 할당은 VPC CNI가 맡고, Application 간 통신 제한은 별도 NetworkPolicy 구성요소가 맡음 |
+| Calico·Cilium을 주 CNI로 사용 | Pod IP 할당과 네트워크 정책을 대체 CNI가 함께 담당 |
+
+따라서 Managed Node Group은 Node의 생성·업데이트 절차를 EKS에 맡기면서도, CNI와 NetworkPolicy 구현 방식은 Platform 팀이 선택할 수 있다. 다만 Amazon VPC CNI 외의 주 CNI는 설치·업데이트·장애 분석을 팀 또는 해당 벤더 지원 체계가 담당한다.
 
 ---
 
 <a id="user-data-bootstrap-nodeadm"></a>
 
-## 7. User Data·Bootstrap·nodeadm
+### User Data·Bootstrap·nodeadm
 
 User Data는 EC2 또는 Launch Template에 넣는 초기 실행 설정이다. EC2가 처음 부팅될 때 자동으로 실행되므로, Node마다 SSH로 접속해 Cluster 정보를 직접 입력할 필요가 없다.
 
@@ -231,11 +250,24 @@ Bootstrap은 새 EC2를 EKS Worker Node로 만드는 초기화 과정이다.
 | CA 인증서 정보 | Node가 올바른 EKS API Server인지 TLS로 확인하는 정보 |
 | Node Label·Taint | 필요한 경우 Node의 용도와 Pod 배치 제한을 지정 |
 
+### Node IAM Role과 운영자 권한은 다르다
+
+AWS IAM Authenticator는 운영자가 Node에 SSH·SSM으로 접속하도록 권한을 주는 도구가 아니다. Node에 연결된 **Node IAM Role**을 바탕으로, 새 Node의 `kubelet`이 EKS API Server에 자신의 신원을 인증하고 Worker Node로 등록하는 흐름에 참여한다.
+
+| 접근 주체 | 인증·권한의 목적 |
+| --- | --- |
+| Node IAM Role | `kubelet`의 Node 등록, EC2·ECR 등 Node 실행에 필요한 AWS API 호출 |
+| 운영자 IAM Identity | `kubectl`로 EKS Cluster API에 요청하는 사람의 AWS 인증 |
+| EKS Access Entry·RBAC | 인증된 운영자가 Cluster 또는 Namespace에서 조회·변경할 Kubernetes Resource 범위 |
+| Pod IAM (IRSA·Pod Identity) | Application Pod가 S3·SQS 등 AWS 리소스에 접근할 권한 |
+
+즉 Node가 Cluster에 참여하는 권한, 운영자가 `kubectl`을 사용하는 권한, Pod가 AWS 리소스를 호출하는 권한은 같은 IAM을 쓰더라도 서로 분리해서 설계한다.
+
 ---
 
 <a id="karpenter"></a>
 
-## 8. Karpenter
+## 7. Karpenter
 
 Karpenter는 기존 Node에 배치할 수 없는 Pod를 감지하고, 해당 Pod의 조건을 수용할 EC2 Worker Node를 생성·정리하는 Kubernetes Node 자동 확장 도구다.
 
@@ -461,7 +493,7 @@ NodePool 총 CPU 상한 도달 또는 조건에 맞는 EC2 공급 부족
 
 <a id="eks-auto-mode-node-operations"></a>
 
-## 9. EKS Auto Mode Node 접근과 장애 분석
+## 8. EKS Auto Mode Node 접근과 장애 분석
 
 EKS Auto Mode의 Node는 일반 EC2처럼 접속해 수정하는 서버가 아니라, AWS가 생성·패치·교체하는 관리형 실행 기반이다. 팀은 Pod와 NodePool·NodeClass 정책을 관리하고, Node 내부 운영은 AWS의 진단 경로를 통해 확인한다.
 
