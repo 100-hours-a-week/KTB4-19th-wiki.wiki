@@ -219,14 +219,13 @@ Managed Node Group에서 표준 EKS Optimized AMI를 쓴다고 해서 Amazon VPC
 User Data는 EC2 또는 Launch Template에 넣는 초기 실행 설정이다. EC2가 처음 부팅될 때 자동으로 실행되므로, Node마다 SSH로 접속해 Cluster 정보를 직접 입력할 필요가 없다.
 
 ```text
-Launch Template 또는 Managed Node Group 설정
+Managed Node Group + EKS Optimized AMI
     ↓
 EC2 생성
     ↓
-User Data·nodeadm 실행
+EKS가 표준 Bootstrap 설정 연결
     ├─ 대상 EKS Cluster 정보 적용
     ├─ Kubernetes API Endpoint·CA 인증서 정보 적용
-    ├─ kubelet·containerd 기본 설정 적용
     └─ kubelet 실행
     ↓
 EKS Cluster에 Worker Node 등록
@@ -238,7 +237,9 @@ Kubernetes가 해당 Node에 Pod 배치
 
 Self-managed Node에서는 Launch Template의 User Data에 Node 초기화 설정을 한 번 정의한다. ASG가 새 EC2를 생성할 때마다 동일한 설정이 자동 적용된다.
 
-Managed Node Group에서는 EKS가 표준 Cluster 등록 설정을 연결한다. 추가 설정이 필요한 경우에는 Launch Template 또는 EKS가 지원하는 NodeConfig 방식으로 전달할 수 있다.
+Managed Node Group에서 기본 EKS Optimized AMI를 사용하면 EKS가 표준 Cluster 등록용 Bootstrap 설정을 연결한다. 팀이 Cluster 이름·API Endpoint·CA 인증서를 Node마다 직접 넣지 않아도 된다.
+
+다만 Custom AMI, 별도 디스크·보안 Agent, 추가 초기화가 필요하면 Launch Template의 User Data 또는 EKS가 지원하는 NodeConfig 방식으로 팀의 설정을 추가한다.
 
 ### Bootstrap
 
@@ -362,14 +363,18 @@ Karpenter는 Pod를 어느 Node에 놓을지 결정하는 Scheduler나 Pod 수�
 
 | 구성요소 | 역할 |
 | --- | --- |
+| Deployment | 선언한 기본 Replica 수를 유지 |
 | HPA | CPU·메모리·사용자 지표 등을 기준으로 Pod 수를 조절 |
+| KEDA | SQS 대기 건수·Cron 등 이벤트를 기준으로 Pod 수를 조절. 내부적으로 HPA를 활용할 수 있음 |
 | Kubernetes Scheduler | 이미 존재하는 Node 중 Pod를 배치할 위치를 결정 |
 | Karpenter | Scheduler가 배치하지 못한 Pod를 수용할 새 Node를 생성·정리 |
 
 ### Pending Pod에서 Node 생성까지
 
 ```text
-HPA 또는 Deployment가 Pod 생성
+API 요청량·SSE 연결 수·SQS 대기 작업 증가
+    ↓
+HPA·KEDA 또는 Deployment가 Pod 수 증가
     ↓
 Scheduler가 기존 Node에 배치 시도
     ↓
@@ -532,14 +537,15 @@ Karpenter: 조건에 맞는 EC2를 생성
 | 구분 | Launch Template | EC2NodeClass |
 | --- | --- | --- |
 | 리소스 종류 | AWS EC2 리소스 | Kubernetes 리소스(CRD) |
-| 주 사용 주체 | Managed Node Group의 Auto Scaling Group | 직접 설치한 Karpenter |
-| 적용 대상 | Managed Node Group이 만드는 EC2 Node | Karpenter가 Pending Pod에 대응해 만드는 EC2 Node |
+| 주 사용 주체 | 추가 EC2 설정이 필요한 Managed Node Group의 Auto Scaling Group | 직접 설치한 Karpenter |
+| 적용 대상 | Launch Template을 연결한 Managed Node Group의 EC2 Node | Karpenter가 Pending Pod에 대응해 만드는 EC2 Node |
 | 설정 범위 | AMI, User Data, 인스턴스 유형, 디스크, Security Group 등 EC2 부팅 사양 | Subnet, Security Group, IAM Role, AMI 선택 조건, 디스크 등 Karpenter Node 인프라 조건 |
 | 설정 방식 | AWS Console·CLI·Terraform 등으로 Template 버전 관리 | Kubernetes YAML로 Cluster에 적용 |
 
 ```text
 Managed Node Group
-  우리가 만든 Launch Template
+  기본: EKS 표준 생성·Bootstrap 설정 사용
+  추가 설정 필요 시: 우리가 만든 Launch Template 연결
       ↓
   EKS가 ASG를 통해 정해진 Node Group의 EC2를 생성
 
@@ -551,7 +557,7 @@ Managed Node Group
 
 Managed Node Group은 `EC2NodeClass`를 읽지 않고, Karpenter는 일반적으로 사용자가 만든 Launch Template을 직접 읽지 않는다. Karpenter는 EC2NodeClass를 바탕으로 EC2 생성에 필요한 내부 설정을 구성한다.
 
-따라서 같은 Cluster에서 Managed Node Group과 Karpenter를 함께 사용하더라도 설정은 공유되지 않는다. 상시 최소 용량을 담당하는 Managed Node Group Node에는 Launch Template이 적용되고, Karpenter가 추가로 만든 확장 Node에는 NodePool·EC2NodeClass가 적용된다.
+따라서 같은 Cluster에서 Managed Node Group과 Karpenter를 함께 사용하더라도 설정은 공유되지 않는다. 상시 최소 용량을 담당하는 Managed Node Group은 EKS 기본 설정 또는 선택한 Launch Template을 사용하고, Karpenter가 추가로 만든 확장 Node에는 NodePool·EC2NodeClass가 적용된다.
 
 ### Node 정리와 Pod 가용성
 
