@@ -10,7 +10,7 @@ Kubernetes와 EKS를 설계하며 확인하는 운영 기반 개념과 기술적
 
 이 문서는 설계 판단을 위한 참고 자료이며, 실제 선택과 결정은 각 설계 문서에서 다룬다.
 
-→ [[Kubernetes 운영 기반 개념 정리]]
+→ [Kubernetes 운영 기반 개념 정리 — EKS·Kubernetes 운영 개념 참고](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)
 
 ## 1. 전체 인프라·환경 구조
 
@@ -185,7 +185,9 @@ Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장�
 
 V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되지 않았고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. Embedding Worker의 GPU 실행은 별도 GPU Node Group 또는 GPU NodePool로 분리할 수 있다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용하는 Managed Node Group을 V3의 기본 실행 기반으로 선택한다.
 
-Managed Node Group에서 표준 AMI·Node IAM Role·User Data·Bootstrap이 새 Worker Node를 Cluster에 등록하는 과정과, Managed Node Group에서도 선택 가능한 CNI·NetworkPolicy 방식은 [[Kubernetes 운영 기반 개념 정리#managed-node-group-details]]에 별도로 정리한다.
+Managed Node Group의 표준 AMI·Node IAM Role·User Data·Bootstrap과 CNI·NetworkPolicy 선택 방식은 다음 문서에서 확인한다.
+
+- [Managed Node Group의 Node 초기화·표준 AMI·CNI 선택](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#managed-node-group-details)
 
 ### 4.3. Karpenter 기반 Node 확장
 
@@ -284,7 +286,9 @@ Auto Mode에서는 기존 `aws-node` DaemonSet 환경 변수, `ENIConfig`, 직�
 | 장애 분석 | Node가 교체되는 구조로 OS 패치·불량 Node 대응 단순화 | SSH·SSM 접속, Custom AMI, 호스트 수준 Agent 설치 불가. 로그·진단 도구 중심으로 운영 방식 전환 필요 |
 | 비용 | 별도 Controller와 Node 운영 작업 감소 | EC2 비용 외 Auto Mode Node 관리비 발생 |
 
-Auto Mode에서 가능한 Node 진단 범위와 교체 기반 운영 방식은 [[Kubernetes 운영 기반 개념 정리#eks-auto-mode-node-operations]]에 별도로 정리한다.
+Auto Mode에서 Node에 직접 접속하지 않고 장애를 분석하는 범위와 방법은 다음 문서에서 확인한다.
+
+- [EKS Auto Mode의 Node 접근 제한과 장애 분석 방식](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#eks-auto-mode-node-operations)
 
 Auto Mode Node는 수정하는 서버보다 **교체되는 실행 기반**에 가깝다. AWS는 보안 패치와 구성요소 갱신을 위해 Node를 새 Node로 교체하며, Node의 최대 수명은 21일이다. 따라서 Application의 Replica, PDB, Pod 분산과 NodePool 중단 예산은 Auto Mode에서도 Platform 팀이 설계해야 한다.
 
