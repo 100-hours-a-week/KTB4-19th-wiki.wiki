@@ -133,9 +133,15 @@ EKS Private Endpoint → EKS Control Plane
 
 V3는 **Managed Node Group + Karpenter**로 Worker Node를 운영한다.
 
-API·SSE와 Cluster 운영 구성요소의 최소 용량은 Managed Node Group으로 유지한다. 트래픽·연결 수·작업량 증가로 새 Pod가 기존 Node에 배치되지 못하면, Karpenter가 API·SSE·Worker·정기 작업·향후 GPU Embedding에 필요한 Node를 생성·정리한다.
+```text
+기본 용량  ── Managed Node Group
+              API·SSE·Cluster 운영 구성요소를 항상 실행
 
-이 방식은 EKS의 Node 생명주기 관리 절차를 활용하면서, Platform 팀이 V3 특성에 맞는 Node 배치·확장 기준을 구성할 수 있다.
+초과 수요  ── Karpenter
+              Pending Pod 발생 → 조건에 맞는 Node 생성 → 수요 감소 시 Node 정리
+```
+
+Node 생성·등록·업데이트의 표준 절차는 EKS에 맡긴다. Platform 팀은 Application별 Node 배치와 확장 기준을 관리한다.
 
 아래에서는 각 방식의 차이와 이 선택의 근거를 정리한다.
 
@@ -162,7 +168,7 @@ V3는 Node 생명주기를 직접 구성하는 대신, Managed Node Group의 관
 
 ### 4.2. Managed Node Group
 
-Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scaling Group을 만들고, EKS Optimized AMI 기반 Node의 생성·Cluster 등록·업데이트·종료 절차를 관리하는 방식이다.
+Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scaling Group을 만들고, Node의 생성·Cluster 등록·업데이트·종료 절차를 관리하는 방식이다.
 
 | 운영 항목 | EKS가 지원하는 범위 | Platform 팀이 결정할 범위 |
 | --- | --- | --- |
@@ -171,10 +177,14 @@ Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scalin
 | 장애 Node | 관리 기능 범위의 상태 확인·교체 절차 활용 | 장애 대응 기준과 Application 가용성 기준 |
 | Node 확장 | ASG의 Node 수 변경 기반 제공 | Pod 부족을 감지할 Cluster Autoscaler·Karpenter 등 확장 방식 선택 |
 | Pod 배치 | Node Group에 Label·Taint 설정 지원 | API·SSE·Worker·배치의 Node Group 분리와 배치 기준 |
+| Node 실행 환경 | 표준 EKS Optimized AMI의 릴리스·등록 절차 제공 | 표준·Custom AMI 선택, Launch Template 추가 설정 |
+| Pod 네트워크 | Amazon VPC CNI Add-on의 설치·버전 관리 수단 제공 | CNI·NetworkPolicy 구현 방식과 설정 선택 |
 
 Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장하는 기능은 아니다. Pod가 Node 부족으로 Pending 상태가 되는 상황에 대응하려면 별도의 Node Auto Scaling 방식을 함께 선택해야 한다.
 
 V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되지 않았고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. AWS GPU Node가 필요해질 경우에도 Managed Node Group은 GPU용 Node Group을 별도로 구성할 수 있다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용하는 Managed Node Group을 V3의 기본 실행 기반으로 선택한다.
+
+Managed Node Group에서 표준 AMI·Node IAM Role·User Data·Bootstrap이 새 Worker Node를 Cluster에 등록하는 과정과, Managed Node Group에서도 선택 가능한 CNI·NetworkPolicy 방식은 [[Kubernetes 운영 기반 개념 정리#managed-node-group-details]]에 별도로 정리한다.
 
 ### 4.3. Karpenter 기반 Node 확장
 
@@ -386,3 +396,20 @@ V2는 소수 인력이 Host·OS 운영을 줄이기 위해 ECS Fargate를 선택
 | 짧게 실행되고 종료되는 작업 | Fargate 병행 후보 | 전용 Node를 계속 유지하지 않아도 된다. 다만 기존 Node의 여유 자원과 Pod별 Fargate 비용을 비교한다. |
 
 예를 들어 매일 정해진 시각에 실행 후 종료되는 집계·정산·일회성 후처리 작업은 Fargate Profile로 분리할 수 있다. 단순히 정기 작업이라는 이유만으로 선택하지 않고, 실행 시간·자원 요청량·기존 Node 여유 용량을 기준으로 판단한다.
+
+### V3 Worker Node 운영 범위 정리
+
+V3는 Self-managed처럼 Worker Node 전체를 직접 운영하지 않고, Auto Mode처럼 Data Plane 전체를 AWS에 위임하지도 않는다. 반복적이고 표준화된 Node 생명주기 절차는 EKS에 맡기고, 서비스 특성에 따라 달라지는 실행·확장 기준은 Platform 팀이 관리한다.
+
+| 운영 영역 | AWS·EKS가 담당 | Platform 팀이 담당 |
+| --- | --- | --- |
+| Control Plane | API Server·etcd의 고가용성, 장애 복구, 버전 관리 | Cluster 운영 정책과 접근 권한 |
+| 기본 Worker Node 생명주기 | Managed Node Group의 ASG 생성, Node 등록, Rolling Update·Drain·교체 절차 | 인스턴스 유형, Node Group 구성, 최소·최대 용량, 업데이트 시작 시점 |
+| Node 자동 확장 | EC2 생성 기반 제공 | 직접 설치한 Karpenter와 NodePool·EC2NodeClass 정책 |
+| Node 내부·장애 분석 | EKS Optimized AMI 릴리스 제공 | Node 접근·진단·관측, 필요 시 Launch Template 확장 |
+| Data Plane Add-on | EKS Add-on 제공 | VPC CNI·CoreDNS·Load Balancer Controller·Pod IAM의 설정·업데이트 |
+| 단기 실행 작업 | Fargate 실행 환경 | Fargate 적용 대상과 비용 판단 |
+
+Self-managed는 Node 등록·AMI 교체·업데이트·Drain 절차까지 팀이 직접 운영해야 하므로 현재 V3에 필요한 범위를 넘는다. 반대로 Auto Mode는 Node 내부, 확장 Controller, 핵심 Add-on 실행 기반까지 AWS 방식으로 고정하므로 향후 GPU·네트워크·보안·관측 요구를 유연하게 반영하기 어렵다.
+
+따라서 V3는 **EKS Control Plane + Managed Node Group의 기본 용량 + 직접 운영하는 Karpenter의 탄력 확장**으로 운영한다. Fargate는 기본 실행 방식이 아니라, 기존 Node 여유 용량보다 Pod 단위 실행이 유리한 단발·단기 작업에만 조건부로 병행한다.
