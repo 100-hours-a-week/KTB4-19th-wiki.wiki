@@ -10,6 +10,7 @@
 2. [EKS 네트워크 기반 구조](#network-foundation)
 3. [EKS Control Plane 운영 경계](#control-plane-boundary)
 4. [Worker Node 실행 방식 비교](#worker-node-options)
+5. [CNI·NetworkPolicy](#cni-network-policy-requirements)
 
 ### 설계 참고
 
@@ -31,11 +32,13 @@ V3의 목표는 V2의 AWS 기반 구성요소를 모두 Kubernetes 안으로 옮
 | --- | --- |
 | VPC | 기존 V2 VPC를 재사용한다. `/16` CIDR을 사용하므로 EKS Node와 Pod를 수용할 IP 공간은 충분하다고 본다. |
 | MySQL | Kubernetes Pod로 이전하지 않고 기존 Cluster 밖의 데이터 계층으로 유지한다. 이미 구축한 MySQL 운영 구조를 EKS 안으로 다시 옮겨 복제·백업·복구 책임을 늘리지 않는다. |
-| Redis·메시지·파일 | V2에서 직접 EC2 Instance로 운영하던 Redis와 SQS·S3는 Cluster 밖의 AWS 구성요소로 유지한다. |
+| Redis | V2에서 직접 EC2 Instance로 운영한 구성을 유지한다. |
+| RabbitMQ | 챗봇 비동기 요청을 보관하는 EKS 내부 Stateful Workload로 운영한다. |
+| S3 | Cluster 밖 AWS 서비스로 유지한다. |
 | Qdrant | Stateful 데이터 계층이므로 Kubernetes Pod로 이전하지 않고 Cluster 밖에 분리한다. 저장소·백업·복구 방식은 MySQL과 함께 데이터 계층 설계에서 다룬다. |
-| AI API·Embedding | AI API와 문서 Embedding Worker는 EKS 실행 대상으로 포함한다. Embedding은 AWS GPU Node에서 실행하고, 생성형 모델 추론은 RunPod 외부 환경을 호출한다. |
+| AI API·Embedding | AI API와 `embedding-service`는 EKS 실행 대상으로 포함한다. `embedding-service`는 AWS GPU Node에서 벡터를 생성하고, 생성형 모델 추론은 RunPod 외부 환경을 호출한다. |
 | Frontend | S3 기반 정적 Frontend 제공 방식을 유지한다. |
-| Application 실행 | ECS Fargate의 API·Document Worker 실행 영역을 EKS의 `resident-api`, `manager-api`, `sse-connection`, `operation-worker`, AI API·Embedding Worker, 정기 작업으로 전환한다. |
+| Application 실행 | ECS Fargate의 API·Document Worker 실행 영역을 EKS의 `resident-api`, `manager-api`, `sse-connection`, AI 요청 Consumer, 색인 Worker, AI API·`embedding-service`, 정기 작업으로 전환한다. |
 
 EKS는 여러 Application을 독립적으로 배포·확장·운영하는 실행 플랫폼 역할을 맡는다. MySQL의 복제·백업·복구 방식은 이후 데이터 계층 설계에서 계속 관리한다.
 
@@ -80,7 +83,8 @@ V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하�
 | EKS Worker Node | 같은 AZ의 API·SSE·Worker Pod가 함께 중단 | 두 AZ의 Private Subnet에 분산 |
 | API·SSE Pod | 민원·조회와 실시간 상태 전달이 모두 중단 | 두 AZ의 Node에 분산해 남은 AZ에서 계속 처리 |
 | NAT Gateway | RunPod 생성형 모델 호출이 해당 AZ의 NAT에 의존하면 통신 중단 | 각 AZ의 Public Subnet에 하나씩 배치 |
-| S3·SQS | 별도 AZ 복제 대상 아님 | AWS 리전 관리형 서비스 사용 |
+| S3 | AWS 리전 관리형 서비스 | 별도 AZ 복제 대상이 아님 |
+| RabbitMQ | 챗봇 요청 유실·처리 지연 영향 | EKS 내 Stateful Workload로 운영하며, Replica·EBS·AZ 분산·복구 기준은 MQ 상세 설계에서 결정 |
 | Redis·Qdrant | Stateful 데이터 계층 장애 영향 | Kubernetes와 분리하고, 가용성·복제·백업·복구는 데이터 계층 설계에서 별도 결정 |
 | MySQL | 데이터 계층 장애 영향은 별도 판단 필요 | 데이터 계층 설계에서 별도로 결정 |
 
@@ -151,7 +155,7 @@ V3는 **Managed Node Group + Karpenter**로 Worker Node를 운영한다.
 
 ```text
 기본 용량  ── Managed Node Group
-              API·SSE·Cluster 운영 구성요소를 항상 실행
+              API·SSE·RabbitMQ·Cluster 운영 구성요소를 항상 실행
 
 초과 수요  ── Karpenter
               Pending Pod 발생 → 조건에 맞는 Node 생성 → 수요 감소 시 Node 정리
@@ -175,7 +179,7 @@ Self-managed Node Group은 EKS Control Plane을 사용하면서, Worker Node EC2
 | --- | --- |
 | ASG·Node 등록·교체 절차까지 자체 자동화 체계로 통제 | 기존 Node 생명주기 자동화 체계 없음 |
 | Linux 커널·네트워크·`containerd` 설정 변경 | 표준 Linux·`containerd`를 사용하고, CNI·NetworkPolicy 방식은 이후 설계에서 결정 |
-| GPU·특수 인스턴스·특수 네트워크 구성 | Embedding Worker의 AWS GPU Node 실행을 가정하되, GPU NodePool·Node Group 구성은 이후 결정 |
+| GPU·특수 인스턴스·특수 네트워크 구성 | `embedding-service`의 AWS GPU Node 실행을 가정하되, GPU NodePool·Node Group 구성은 이후 결정 |
 | EKS가 지원하지 않는 Node 생명주기·ASG 운영 방식을 직접 구현 | 현재 해당 요구사항 없음 |
 
 Custom AMI·보안 Agent·초기화 스크립트는 Managed Node Group에서도 Launch Template을 연결해 구성할 수 있다. 따라서 이것만으로 Self-managed를 선택할 이유가 되지는 않는다.
@@ -198,7 +202,7 @@ Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scalin
 
 Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장하는 기능은 아니다. Pod가 Node 부족으로 Pending 상태가 되는 상황에 대응하려면 별도의 Node Auto Scaling 방식을 함께 선택해야 한다.
 
-V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되지 않았고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. Embedding Worker의 GPU 실행은 별도 GPU Node Group 또는 GPU NodePool로 분리할 수 있다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용하는 Managed Node Group을 V3의 기본 실행 기반으로 선택한다.
+V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되지 않았고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. `embedding-service`의 GPU 실행은 별도 GPU Node Group 또는 GPU NodePool로 분리할 수 있다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용하는 Managed Node Group을 V3의 기본 실행 기반으로 선택한다.
 
 Managed Node Group의 표준 AMI·Node IAM Role·User Data·Bootstrap과 CNI·NetworkPolicy 선택 방식은 다음 문서에서 확인한다.
 
@@ -340,12 +344,12 @@ Managed Node Group
 EC2 Worker Node
  ├─ resident-api Pod
  ├─ manager-api Pod
- └─ operation-worker Pod
+ └─ AI 요청 Consumer Pod
 
 EKS Fargate
 Fargate 실행 환경 1 ─ resident-api Pod
 Fargate 실행 환경 2 ─ manager-api Pod
-Fargate 실행 환경 3 ─ operation-worker Pod
+Fargate 실행 환경 3 ─ AI 요청 Consumer Pod
 ```
 
 #### Fargate Profile로 실행 대상 지정
@@ -396,7 +400,7 @@ Fargate 내부 kubelet·kube-proxy·containerd 운영 Memory 추가
 | --- | --- | --- |
 | Node 기능 | SSH·SSM, Privileged Container, `HostNetwork`, `HostPort` 사용 불가 | Host 수준 보안·관측·디버깅 도구가 필요한가 |
 | DaemonSet | 사용자 DaemonSet 실행 불가 | Node Exporter, 보안 Agent, 자체 Log Agent 등을 Node마다 배포할 수 없음 |
-| 저장소 | EBS Volume 연결 불가. 임시 저장소 또는 EFS Static Volume 사용 | MySQL·Redis·Qdrant·S3는 Cluster 밖에 있으므로 API 실행에는 직접 제약이 적음 |
+| 저장소 | EBS Volume 연결 불가. 임시 저장소 또는 EFS Static Volume 사용 | MySQL·Redis·Qdrant·S3는 Cluster 밖에 있으므로 API 실행에는 직접 제약이 적다. EBS가 필요한 RabbitMQ StatefulSet은 Fargate 대상이 될 수 없다. |
 | 네트워크 | Amazon VPC CNI 기반이며 대체 CNI 사용 불가 | Calico·Cilium 등 CNI 선택 범위가 제한됨 |
 | 배치 | `topologySpreadConstraints` 미지원, Node Label·Taint 기반 분리 불가. 여러 AZ Subnet을 Profile에 넣어도 균등 분산은 보장되지 않음 | API·SSE·Worker를 Node 단위로 분리하거나 AZ 간 균등 분산하기 어려움 |
 | 가속기 | GPU 미지원 | AWS GPU Node에서 실행할 Embedding Workload에는 사용할 수 없음 |
@@ -409,7 +413,8 @@ Fargate Pod는 Private Subnet에서 실행되며, ALB·NLB는 Pod IP를 Target�
 | --- | --- | --- |
 | `resident-api`·`manager-api` | HPA로 Pod를 늘리고, Pod 단위로 격리 가능 | Replica마다 전용 실행 비용이 발생 |
 | `sse-connection` | 장시간 연결을 유지하는 Pod 실행 가능 | 연결 Pod마다 CPU·Memory 실행 환경이 계속 유지되어 비용과 자원 효율을 확인해야 함 |
-| `operation-worker` | SQS 처리 Worker Pod 실행 가능 | Worker와 API를 같은 Node에 효율적으로 배치하거나, Worker 전용 Node 정책을 적용할 수 없음 |
+| AI 요청 Consumer | MQ Consumer Pod 실행 가능 | Worker와 API를 같은 Node에 효율적으로 배치하거나, Worker 전용 Node 정책을 적용할 수 없음 |
+| RabbitMQ StatefulSet | 해당 없음 | EBS Volume이 필요하므로 Fargate에서 실행할 수 없음 |
 | 정기 작업 | Job·CronJob 실행 가능 | 실행 종료 후 Fargate 비용은 종료된다. 다만 완료된 Job·Pod가 누적되지 않도록 TTL·정리 정책이 필요 |
 | Cluster 운영 구성요소 | 일부 일반 Pod는 실행 가능 | DaemonSet을 전제로 하는 보안·관측 구성요소는 사용할 수 없음 |
 
@@ -444,3 +449,114 @@ V3는 Self-managed처럼 Worker Node 전체를 직접 운영하지 않고, Auto 
 Self-managed는 Node 등록·AMI 교체·업데이트·Drain 절차까지 팀이 직접 운영해야 하므로 현재 V3에 필요한 범위를 넘는다. 반대로 Auto Mode는 Node 내부, 확장 Controller, 핵심 Add-on 실행 기반까지 AWS 방식으로 고정하므로 향후 GPU·네트워크·보안·관측 요구를 유연하게 반영하기 어렵다.
 
 따라서 V3는 **EKS Control Plane + Managed Node Group의 기본 용량 + 직접 운영하는 Karpenter의 탄력 확장**으로 운영한다. Fargate는 기본 실행 방식이 아니라, 기존 Node 여유 용량보다 Pod 단위 실행이 유리한 단발·단기 작업에만 조건부로 병행한다.
+
+<a id="cni-network-policy-requirements"></a>
+
+## 5. CNI·NetworkPolicy
+
+Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외부 대상과 통신한다. 이 통신 경계를 먼저 정해야 필요한 연결만 허용할 수 있다.
+
+따라서 CNI 후보를 비교하기 전에, **어떤 Pod가 어디에 연결되고 무엇을 차단할지**를 정리한다.
+
+### 5.1. Workload별 통신 요구사항
+
+| 구분 | Workload | 통신 설계에서 확인할 역할 |
+| --- | --- | --- |
+| 사용자 요청 | `resident-api`·`manager-api` | 사용자 요청을 처리하고 데이터 계층·비동기 작업으로 전달 |
+| 실시간 연결 | `sse-connection` | 사용자 브라우저의 SSE 연결을 유지하고 Redis 이벤트를 전달 |
+| 챗봇 비동기 처리 | AI 요청 Consumer | RabbitMQ의 Chat 요청 Queue를 소비해 AI 처리·응답 저장·실시간 이벤트 발행 |
+| 챗봇 메시지 Broker | RabbitMQ StatefulSet | Chat 요청 Queue를 보관하고 Consumer에 전달하며, Replica 간 Queue 상태를 동기화 |
+| AI 처리 | AI API·`embedding-service` | AI 요청 처리, GPU 벡터 생성, Qdrant·S3·RunPod 연동 |
+| 문서 색인 | 색인 Worker | MySQL Outbox를 읽어 AI API에 색인 요청 |
+| 정기 처리 | Batch Job·CronJob | 정해진 시각에 실행하고 완료 후 종료되는 작업 |
+
+이 중 **MQ를 사용하는 흐름은 챗봇 요청**이다. 문서 색인과 정기 작업은 각각 Outbox Worker와 Job 실행 흐름으로 구분해 본다.
+
+### 외부 요청 진입 경로
+
+| 출발 | 대상 | 목적 |
+| --- | --- | --- |
+| Internet → ALB | `resident-api` | 입주민 API 요청 |
+| Internet → ALB | `manager-api` | 관리자 API 요청 |
+| 인증·온보딩 완료 사용자 브라우저 → ALB | `sse-connection` | 알림·AI 답변 이벤트 수신을 위한 SSE 연결 생성·유지 |
+
+외부 ALB는 API와 SSE Workload에만 요청을 전달한다. Worker, AI API, `embedding-service`, RabbitMQ는 외부 Ingress 대상이 아니다.
+
+### Workload별 허용 통신
+
+```text
+사용자 브라우저 ── ALB ── resident-api · manager-api
+       │
+       └──── ALB ── sse-connection ◀── Redis Pub/Sub
+
+resident-api ── MySQL에 사용자 메시지 저장
+     │
+     └── Chat 요청 Queue ── AI 요청 Consumer ── AI API ── embedding-service
+                                           │ AI 응답 수신 후
+                                           └── MySQL 응답 저장 · Redis Pub/Sub ── SSE
+
+manager-api ── MySQL Outbox ── 색인 Worker ── AI API
+
+Batch Job·CronJob ── 실행 목적에 필요한 MySQL·AI API 등
+```
+
+| 출발 Workload | 허용 대상 | 목적 |
+| --- | --- | --- |
+| `resident-api` | MySQL·Redis·S3·RabbitMQ | 서비스 데이터·캐시·파일 처리, 챗봇 작업 발행 |
+| `manager-api` | MySQL·Redis·S3 | 관리자 기능과 문서 등록 처리 |
+| `sse-connection` | Redis·사용자 브라우저 | Redis Pub/Sub 구독, SSE 이벤트 전달 |
+| AI 요청 Consumer | RabbitMQ·AI API·MySQL·Redis | Chat 요청 소비, AI 처리 후 응답 저장·락 해제·SSE 이벤트 발행 |
+| 색인 Worker | MySQL Outbox·AI API | 색인 대상 조회·재시도, AI API 색인 요청 |
+| RabbitMQ StatefulSet | RabbitMQ Replica | Queue 상태 동기화·장애 시 Replica 복구 |
+| AI API | `embedding-service`·Qdrant·S3·RunPod | 벡터 생성·검색/저장, 원본 문서·생성형 모델 연동 |
+| Batch Job·CronJob | 작업별 MySQL·AI API 등 | 정기 집계·후처리 등 실행 목적에 필요한 통신 |
+
+AI 요청 Consumer는 AI 응답을 받은 뒤 MySQL에 응답을 저장하고 Redis 락을 해제한 뒤 Redis Pub/Sub 이벤트를 발행한다. `sse-connection`은 이 이벤트를 구독해 사용자 브라우저에 전달한다. AI 요청 Consumer는 Qdrant·RunPod에 직접 접근하지 않는다.
+
+### 5.2. 네트워크 통제 범위
+
+앞에서는 V3 Workload별로 필요한 통신 경로를 확인하였다. 이제 이 경로를 기준으로 외부 요청, Pod 간 통신, 환경 간 통신, Cluster 밖 데이터 계층 접근을 어디까지 허용·차단할지 정한다.
+
+이 통제 범위가 이후 CNI와 NetworkPolicy 구현 방식을 선택하는 기준이 된다.
+
+### 5.2.1. 외부 요청 진입 통제
+
+인터넷에서 시작한 요청은 ALB를 통해 `resident-api`, `manager-api`, `sse-connection`에만 전달한다. AI API, `embedding-service`, RabbitMQ, Worker는 외부 Ingress 대상으로 두지 않는다.
+
+### 5.2.2. 환경 Namespace 간 통제
+
+V3는 하나의 EKS Cluster 안에서 `dev`·`staging`·`prod` Namespace를 환경 경계로 사용한다. 이후 NetworkPolicy로 환경 사이 Pod 통신을 기본 차단한다. 환경별 Namespace는 배포 대상, Secret, 자원 상한, NetworkPolicy를 분리하는 기준이 된다.
+
+| Namespace 구성 기준 | 장점 | V3 판단 |
+| --- | --- | --- |
+| 환경 기준 | 운영·검증·개발 환경의 배포·설정·통신을 독립적으로 관리 | `dev`·`staging`·`prod`로 사용 |
+| 팀·기능 기준 | 팀별 RBAC·자원 상한·배포 권한을 단순하게 분리 | 현재는 사용하지 않음 |
+
+현재 운영 역할은 다음과 같이 구분한다.
+
+| 주체 | 담당 범위 |
+| --- | --- |
+| Platform 팀 | EKS Cluster·Node·CNI·NetworkPolicy·Add-on 운영, 운영 환경의 장애 분석과 변경 통제 |
+| Backend·AI 팀 | Git 변경을 통한 Application 배포 요청, Grafana·로그를 통한 서비스 상태 확인 |
+| 배포 도구 | 승인된 Git 설정을 환경별 Namespace에 반영 |
+
+Backend·AI 팀은 운영 Cluster에 직접 접속해 Kubernetes Resource를 수정하는 운영 주체가 아니다. 따라서 팀별 Namespace를 미리 만들어 Kubernetes 권한·자원을 팀마다 나눌 필요는 없다.
+
+V3는 환경 Namespace를 유지하고, 각 환경 안에서는 `resident-api`, RabbitMQ, AI API처럼 Workload별 NetworkPolicy를 적용한다. 팀별 독립 배포 권한이나 GPU·Secret의 별도 운영 경계가 필요해질 때 팀·기능별 Namespace를 추가로 검토한다.
+
+Namespace 자체가 사람 또는 Pod의 접근 권한을 자동으로 차단하지는 않는다. 운영자·배포 도구·Controller의 Kubernetes API 권한은 RBAC으로, Pod 사이 실제 통신은 NetworkPolicy로 각각 제한한다.
+
+### 5.2.3. 같은 Namespace 내부 Workload 통제
+
+같은 `prod` Namespace에 배치된 Pod라도 모든 Pod 간 통신을 허용하지 않는다. Application Workload의 Ingress·Egress를 기본 차단하고, 역할상 필요한 내부 연결만 NetworkPolicy로 허용한다.
+
+| 출발 Workload | Namespace 내부 허용 대상 | 목적 |
+| --- | --- | --- |
+| `resident-api` | RabbitMQ | Chat 요청 발행 |
+| AI 요청 Consumer | RabbitMQ·AI API | Chat 요청 소비, AI 처리 요청 |
+| 색인 Worker | AI API | 문서 색인 요청 |
+| AI API | `embedding-service` | GPU 벡터 생성 요청 |
+| RabbitMQ StatefulSet | RabbitMQ Replica | Queue 상태 동기화·장애 복구 |
+| 모든 Application Workload | CoreDNS | Service 이름을 Cluster 내부 주소로 해석 |
+
+따라서 `resident-api`·`manager-api`가 AI API 또는 `embedding-service`를 직접 호출하거나, AI 요청 Consumer·색인 Worker가 Qdrant·RunPod으로 직접 연결하는 경로는 허용하지 않는다. 정해진 API·Queue·Worker 흐름을 거치도록 제한해 침해·오작동 시 다른 Workload와 데이터 계층으로 확산되는 범위를 줄인다.
