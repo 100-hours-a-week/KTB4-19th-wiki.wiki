@@ -9,12 +9,13 @@
 1. [Control Plane과 Worker Node](#control-plane-worker-node)
 2. [EKS Control Plane과 X-ENI](#eks-control-plane-x-eni)
 3. [Kubernetes API Endpoint](#kubernetes-api-endpoint)
-4. [ENI와 CNI](#eni-cni)
-5. [네트워크 접근과 Kubernetes 권한](#network-access-kubernetes-auth)
-6. [Managed Node Group: Node 생성·초기화·표준 AMI](#managed-node-group-details)
-7. [Cluster Autoscaler와 Karpenter 비교](#cluster-autoscaler-karpenter-comparison)
-8. [Karpenter](#karpenter)
-9. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
+4. [네트워크 접근과 Kubernetes 권한](#network-access-kubernetes-auth)
+5. [Managed Node Group: Node 생성·초기화·표준 AMI](#managed-node-group-details)
+6. [Cluster Autoscaler와 Karpenter 비교](#cluster-autoscaler-karpenter-comparison)
+7. [Karpenter](#karpenter)
+8. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
+9. [CNI: Pod IP와 네트워크 경로 구성](#cni-pod-network-path)
+10. [Amazon VPC CNI](#amazon-vpc-cni)
 
 ---
 
@@ -101,33 +102,9 @@ EKS Control Plane
 
 ---
 
-<a id="eni-cni"></a>
-
-## 4. ENI와 CNI
-
-| 용어 | 의미 |
-| --- | --- |
-| ENI (Elastic Network Interface) | EC2에 붙는 AWS 가상 네트워크 카드. IP와 Security Group을 가질 수 있음 |
-| CNI (Container Network Interface) | Pod에 IP를 할당하고 Pod 네트워크를 구성하는 Kubernetes 플러그인 규격 |
-
-Amazon VPC CNI를 사용하면 Worker Node와 Pod가 모두 Customer VPC의 IP 주소 체계를 사용한다.
-
-```text
-Customer VPC Private Subnet
-└─ Worker Node EC2
-   ├─ Node IP
-   └─ ENI의 여유 IP
-      ├─ Pod A IP
-      └─ Pod B IP
-```
-
-Amazon VPC CNI는 Worker Node의 ENI에서 Pod IP를 할당하고, Pod 네트워크를 구성한다. `aws-node`라는 DaemonSet이 각 EC2 Worker Node에서 이 역할을 수행한다.
-
----
-
 <a id="network-access-kubernetes-auth"></a>
 
-## 5. 네트워크 접근과 Kubernetes 권한
+## 4. 네트워크 접근과 Kubernetes 권한
 
 VPC 내부에 도달할 수 있는 네트워크 권한과 Kubernetes 안에서 리소스를 조작할 권한은 다른 계층이다.
 
@@ -155,7 +132,7 @@ Access Policy와 RBAC을 함께 부여하면 권한은 합쳐진다. 따라서 �
 
 <a id="managed-node-group-details"></a>
 
-## 6. Managed Node Group: Node 생성·초기화·표준 AMI
+## 5. Managed Node Group: Node 생성·초기화·표준 AMI
 
 Managed Node Group은 EKS가 Node 생성·등록·교체 절차를 관리하고, Platform 팀은 어떤 Node를 어떤 기준으로 쓸지 결정하는 방식이다. 이때 표준 EKS Optimized AMI, Node IAM Role, Bootstrap이 어떻게 연결되는지 알아야 Managed Node Group의 관리 범위가 명확해진다.
 
@@ -261,7 +238,7 @@ AWS IAM Authenticator는 운영자가 Node에 SSH·SSM으로 접속하도록 권
 | Node IAM Role | `kubelet`의 Node 등록, EC2·ECR 등 Node 실행에 필요한 AWS API 호출 |
 | 운영자 IAM Identity | `kubectl`로 EKS Cluster API에 요청하는 사람의 AWS 인증 |
 | EKS Access Entry·RBAC | 인증된 운영자가 Cluster 또는 Namespace에서 조회·변경할 Kubernetes Resource 범위 |
-| Pod IAM (IRSA·Pod Identity) | Application Pod가 S3·SQS 등 AWS 리소스에 접근할 권한 |
+| Pod IAM (IRSA·Pod Identity) | Application Pod가 S3 등 AWS 리소스에 접근할 권한 |
 
 즉 Node가 Cluster에 참여하는 권한, 운영자가 `kubectl`을 사용하는 권한, Pod가 AWS 리소스를 호출하는 권한은 같은 IAM을 쓰더라도 서로 분리해서 설계한다.
 
@@ -269,7 +246,7 @@ AWS IAM Authenticator는 운영자가 Node에 SSH·SSM으로 접속하도록 권
 
 <a id="cluster-autoscaler-karpenter-comparison"></a>
 
-## 7. Cluster Autoscaler와 Karpenter 비교
+## 6. Cluster Autoscaler와 Karpenter 비교
 
 Cluster Autoscaler와 Karpenter는 모두 기존 Node에 배치할 수 없는 Pending Pod가 생겼을 때 Cluster의 Node 용량을 늘리는 도구다. 둘 다 HPA·KEDA처럼 Pod 수를 늘리는 도구는 아니다.
 
@@ -355,7 +332,7 @@ limits.cpu / limits.memory / GPU 상한
 
 <a id="karpenter"></a>
 
-## 8. Karpenter
+## 7. Karpenter
 
 Karpenter는 기존 Node에 배치할 수 없는 Pod를 감지하고, 해당 Pod의 조건을 수용할 EC2 Worker Node를 생성·정리하는 Kubernetes Node 자동 확장 도구다.
 
@@ -365,14 +342,14 @@ Karpenter는 Pod를 어느 Node에 놓을지 결정하는 Scheduler나 Pod 수�
 | --- | --- |
 | Deployment | 선언한 기본 Replica 수를 유지 |
 | HPA | CPU·메모리·사용자 지표 등을 기준으로 Pod 수를 조절 |
-| KEDA | SQS 대기 건수·Cron 등 이벤트를 기준으로 Pod 수를 조절. 내부적으로 HPA를 활용할 수 있음 |
+| KEDA | RabbitMQ Queue 대기 건수·Cron 등 이벤트를 기준으로 Pod 수를 조절. 내부적으로 HPA를 활용할 수 있음 |
 | Kubernetes Scheduler | 이미 존재하는 Node 중 Pod를 배치할 위치를 결정 |
 | Karpenter | Scheduler가 배치하지 못한 Pod를 수용할 새 Node를 생성·정리 |
 
 ### Pending Pod에서 Node 생성까지
 
 ```text
-API 요청량·SSE 연결 수·SQS 대기 작업 증가
+API 요청량·SSE 연결 수·RabbitMQ Queue 대기 작업 증가
     ↓
 HPA·KEDA 또는 Deployment가 Pod 수 증가
     ↓
@@ -586,7 +563,7 @@ NodePool 총 CPU 상한 도달 또는 조건에 맞는 EC2 공급 부족
 
 <a id="eks-auto-mode-node-operations"></a>
 
-## 9. EKS Auto Mode Node 접근과 장애 분석
+## 8. EKS Auto Mode Node 접근과 장애 분석
 
 EKS Auto Mode의 Node는 일반 EC2처럼 접속해 수정하는 서버가 아니라, AWS가 생성·패치·교체하는 관리형 실행 기반이다. 팀은 Pod와 NodePool·NodeClass 정책을 관리하고, Node 내부 운영은 AWS의 진단 경로를 통해 확인한다.
 
@@ -615,4 +592,116 @@ AWS는 보안 패치와 Node 구성요소 갱신을 기존 Node에 직접 적용
 | Node 최대 수명을 두어 오래된 소프트웨어 잔류를 방지 | PDB가 너무 엄격하면 교체가 지연되고, Replica·Pod 분산이 부족하면 서비스 중단 위험 |
 
 즉 Node 교체는 Application 가용성을 자동으로 보장하지 않는다. Replica 수, Readiness Probe, 종료 유예 시간, PDB, Pod 분산을 함께 설계해야 교체 중에도 사용자 요청을 계속 처리할 수 있다.
+
+---
+
+<a id="cni-pod-network-path"></a>
+
+## 9. CNI: Pod IP와 네트워크 경로 구성
+
+| 용어 | 의미 |
+| --- | --- |
+| CNI (Container Network Interface) | Pod 생성 시 IP·네트워크 인터페이스·라우팅을 구성하는 Kubernetes 네트워크 플러그인 규격 |
+| 네트워크 네임스페이스 | IP·인터페이스·라우팅 테이블을 Pod별로 분리하는 Linux 격리 공간 |
+| 네트워크 인터페이스 | 네트워크를 송수신하는 장치. `eth0`은 해당 네트워크 네임스페이스의 첫 번째 Ethernet 인터페이스 이름 |
+| veth pair | 서로 연결된 가상 네트워크 인터페이스 쌍. Pod와 Worker Node 네트워크 공간을 연결함 |
+| ENI (Elastic Network Interface) | EC2에 붙는 AWS 가상 네트워크 카드. IP와 Security Group을 가질 수 있음 |
+
+Pod는 컨테이너만 격리된 실행 단위가 아니다. 각 Pod는 독립된 네트워크 네임스페이스를 가지며, 자기 IP·라우팅 테이블·네트워크 인터페이스를 사용한다. CNI는 Pod가 Worker Node에 배치될 때 이 네트워크 기반을 구성한다.
+
+### Pod는 어떻게 독립된 네트워크 공간을 가지는가?
+
+Worker Node는 기본 네트워크 네임스페이스를 하나 가진다. 새 Pod가 만들어지면 kubelet의 요청으로 Container Runtime이 Pod 전용 네트워크 네임스페이스를 준비하고 CNI를 호출한다. Pod별 네트워크 네임스페이스가 분리되어 있으므로, 여러 Pod가 모두 자기 첫 번째 인터페이스를 `eth0`이라고 불러도 이름이 충돌하지 않는다.
+
+```text
+Pod A 네트워크 네임스페이스  → eth0
+Pod B 네트워크 네임스페이스  → eth0
+Pod C 네트워크 네임스페이스  → eth0
+```
+
+Pod A는 자기 네트워크 네임스페이스 안의 IP·`eth0`·라우팅 규칙만 볼 수 있다. Pod B의 인터페이스나 라우팅 테이블에는 직접 접근할 수 없다.
+
+### Pod와 Worker Node는 어떻게 연결되는가?
+
+CNI는 Pod마다 `veth pair`를 하나 만든다. 한쪽 끝은 Pod 네트워크 네임스페이스로 옮겨 `eth0`이라는 이름을 붙이고, 다른 한쪽 끝은 Worker Node 네트워크 네임스페이스에 남긴다. 따라서 Node에서는 Pod 수만큼 `veth-*` 인터페이스가 보일 수 있다.
+
+```text
+Worker Node 네트워크 네임스페이스
+├─ eth0       : Node 자체의 기본 네트워크 인터페이스
+├─ veth-a     : Pod A의 eth0와 연결
+└─ veth-b     : Pod B의 eth0와 연결
+
+Pod A 네트워크 네임스페이스
+└─ eth0       : veth-a의 반대편
+
+Pod B 네트워크 네임스페이스
+└─ eth0       : veth-b의 반대편
+```
+
+Pod가 `eth0`으로 보낸 패킷은 연결된 Node 측 `veth-*`로 전달된다. 이후 Node의 Linux 네트워크 규칙이 패킷을 Node의 기본 네트워크 인터페이스로 전달해 VPC 대상과 통신하게 한다. CNI는 Pod 생성 시 이 인터페이스와 경로를 구성하며, 매 패킷을 대신 전달하는 서버는 아니다.
+
+---
+
+<a id="amazon-vpc-cni"></a>
+
+## 10. Amazon VPC CNI
+
+Amazon VPC CNI는 EKS에서 Pod를 AWS VPC 네트워크에 직접 연결하는 CNI다. Pod는 별도 Overlay 대역이 아니라 Worker Node가 있는 Private Subnet의 VPC Private IP를 받아 통신한다.
+
+### Amazon VPC CNI의 특징
+
+| 특징 | 의미 |
+| --- | --- |
+| Pod가 VPC Private IP 사용 | Pod가 별도 가상 대역이 아니라 VPC 안의 실제 Private IP를 받음 |
+| Overlay 없이 VPC로 통신 | 다른 Node의 Pod IP도 VPC 라우팅으로 직접 찾아감 |
+| AWS 구성요소와 직접 연동 | ALB가 Pod IP를 Target으로 등록하고, VPC Route·Security Group·NAT 경로를 그대로 활용 |
+| `aws-node`가 Node마다 IP 관리 | `ipamd`가 ENI의 Secondary IP 또는 `/28` Prefix를 확보해 Pod에 배분 |
+| EKS NetworkPolicy 연계 | 기능을 활성화하면 Pod Label·Namespace·TCP/UDP 포트 기준 통신을 제한 가능 |
+
+### Pod IP는 어떻게 확보하는가?
+
+각 Worker Node에는 `aws-node` DaemonSet이 실행된다. 이 안의 `ipamd`가 AWS EC2 API를 통해 Node ENI에 Pod용 IP를 미리 확보하고, 새 Pod가 배치될 때 그중 하나를 Pod `eth0`에 할당한다.
+
+| 구분 | 역할 |
+| --- | --- |
+| Node Primary IP | EC2 Worker Node 자체가 사용하는 기본 IP |
+| Secondary IP | ENI에 추가로 붙는 IP. 기본 방식에서 Pod에 할당 가능 |
+| Prefix delegation | ENI에 `/28` IP Prefix를 붙이고, 그 안의 IP를 Pod에 할당하는 방식 |
+| `aws-node` | 각 Node에서 VPC CNI와 Pod IP 관리를 수행하는 DaemonSet |
+| `ipamd` | `aws-node` 안에서 ENI·Secondary IP·Prefix delegation을 확보·관리하는 구성요소 |
+
+```text
+Secondary IP 방식
+Worker Node ENI
+├─ Primary IP       → Node 자체 통신
+├─ Secondary IP 1   → Pod A
+└─ Secondary IP 2   → Pod B
+
+Prefix delegation 방식
+Worker Node ENI
+├─ Primary IP       → Node 자체 통신
+└─ /28 Prefix 대역 → Pod A·Pod B·Pod C·...에 할당
+```
+
+### Pod 간 패킷은 어디로 가는가?
+
+같은 Node의 Pod끼리는 Node 내부의 `veth`와 Linux 라우팅을 통해 통신한다. 다른 Node의 Pod로 가는 패킷은 Node ENI를 거쳐 VPC가 목적지 **Pod IP**까지 라우팅한다.
+
+```text
+Pod A (Node A)
+  ↓ Pod B의 VPC Private IP가 목적지
+Node A ENI
+  ↓ VPC 라우팅
+Node B ENI
+  ↓
+Pod B (Node B)
+```
+
+따라서 VPC가 인식하는 대상은 Node IP까지만이 아니라 Pod IP까지다. Calico·Cilium 등이 Overlay 방식을 선택한 경우에는 VPC가 상대 Node IP까지 전달하고, CNI가 Node 사이 터널을 통해 목적지 Pod로 보낼 수 있다.
+
+### 네트워크 정책은 별도 기능이다
+
+Amazon VPC CNI의 기본 역할은 Pod IP와 통신 경로 구성이다. Pod Label·Namespace·TCP/UDP 포트를 기준으로 통신을 제한하려면 EKS NetworkPolicy 기능을 활성화하고 `NetworkPolicy` 리소스를 적용한다.
+
+
 
