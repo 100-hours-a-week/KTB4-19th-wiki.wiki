@@ -14,11 +14,11 @@
 
 ### 설계 참고
 
-Kubernetes와 EKS를 설계하며 확인하는 운영 기반 개념과 기술적 사실을 정리한다.
+Kubernetes·EKS 관련 개념과 기술적 사실은 별도 문서에 정리하였다. 실제 선택과 결정은 이 설계 문서에서 다룬다.
 
-이 문서는 설계 판단을 위한 참고 자료이며, 실제 선택과 결정은 각 설계 문서에서 다룬다.
-
-→ [Kubernetes 운영 기반 개념 정리](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)
+> **관련 개념 문서**
+>
+> EKS·Kubernetes 기반 개념의 상세 설명은 [Kubernetes 운영 기반 개념 정리](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)에 정리하였다.
 
 <a id="architecture-overview"></a>
 
@@ -163,8 +163,6 @@ V3는 **Managed Node Group + Karpenter**로 Worker Node를 운영한다.
 
 Node 생성·등록·업데이트의 표준 절차는 EKS에 맡긴다. Platform 팀은 Application별 Node 배치와 확장 기준을 관리한다.
 
-아래에서는 각 방식의 차이와 이 선택의 근거를 정리한다.
-
 ### 4.1. Self-managed Node Group
 
 Self-managed Node Group은 EKS Control Plane을 사용하면서, Worker Node EC2의 생명주기를 Platform 팀이 직접 구성하는 방식이다.
@@ -204,9 +202,9 @@ Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장�
 
 V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되지 않았고, 여러 Application의 안정적인 배포·업데이트 기준을 먼저 정립해야 한다. `embedding-service`의 GPU 실행은 별도 GPU Node Group 또는 GPU NodePool로 분리할 수 있다. 따라서 표준 EKS Optimized AMI와 Node 생명주기 관리 절차를 활용하는 Managed Node Group을 V3의 기본 실행 기반으로 선택한다.
 
-Managed Node Group의 표준 AMI·Node IAM Role·User Data·Bootstrap과 CNI·NetworkPolicy 선택 방식은 다음 문서에서 확인한다.
-
-- [Managed Node Group의 Node 초기화·표준 AMI·CNI 선택](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#managed-node-group-details)
+> **관련 개념**
+>
+> Managed Node Group의 표준 AMI·Node IAM Role·User Data·Bootstrap과 CNI 선택권에 대한 상세 설명은 [Managed Node Group의 Node 초기화·표준 AMI·CNI 선택](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#managed-node-group-details)에 정리하였다.
 
 ### 4.3. Karpenter 기반 Node 확장
 
@@ -240,10 +238,11 @@ Karpenter는 Pending Pod의 CPU·Memory·GPU·배치 조건을 기준으로, Pla
 
 > Platform 팀은 NodePool의 인스턴스 계열·AZ·On-Demand/Spot·총 CPU·Memory 상한과 Pod `requests`, PDB, 분산 기준을 계속 관리한다.
 
-더 자세한 내용은 다음 문서에서 확인한다.
-
-- [Cluster Autoscaler와 Karpenter의 확장 방식·상한 비교](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cluster-autoscaler-karpenter-comparison)
-- [Karpenter의 NodePool·EC2NodeClass와 Node 생성 흐름](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#karpenter)
+> **관련 개념**
+>
+> Cluster Autoscaler와 Karpenter의 확장 방식·상한 차이는 [Cluster Autoscaler와 Karpenter 비교](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cluster-autoscaler-karpenter-comparison)에 정리하였다.
+>
+> Pending Pod의 Node 생성 흐름과 NodePool·EC2NodeClass의 역할은 [Karpenter](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#karpenter)에 정리하였다.
 
 ### 4.4. EKS Auto Mode
 
@@ -300,9 +299,9 @@ Auto Mode에서는 기존 `aws-node` DaemonSet 환경 변수, `ENIConfig`, 직�
 | 장애 분석 | Node가 교체되는 구조로 OS 패치·불량 Node 대응 단순화 | SSH·SSM 접속, Custom AMI, 호스트 수준 Agent 설치 불가. 로그·진단 도구 중심으로 운영 방식 전환 필요 |
 | 비용 | 별도 Controller와 Node 운영 작업 감소 | EC2 비용 외 Auto Mode Node 관리비 발생 |
 
-Auto Mode에서 Node에 직접 접속하지 않고 장애를 분석하는 범위와 방법은 다음 문서에서 확인한다.
-
-- [EKS Auto Mode의 Node 접근 제한과 장애 분석 방식](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#eks-auto-mode-node-operations)
+> **관련 개념**
+>
+> Auto Mode에서 SSH·SSM 없이 Node 상태와 로그를 확인하는 방법은 [EKS Auto Mode의 Node 접근 제한과 장애 분석 방식](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#eks-auto-mode-node-operations)에 정리하였다.
 
 Auto Mode Node는 수정하는 서버보다 **교체되는 실행 기반**에 가깝다. AWS는 보안 패치와 구성요소 갱신을 위해 Node를 새 Node로 교체하며, Node의 최대 수명은 21일이다. 따라서 Application의 Replica, PDB, Pod 분산과 NodePool 중단 예산은 Auto Mode에서도 Platform 팀이 설계해야 한다.
 
@@ -546,17 +545,28 @@ V3는 환경 Namespace를 유지하고, 각 환경 안에서는 `resident-api`, 
 
 Namespace 자체가 사람 또는 Pod의 접근 권한을 자동으로 차단하지는 않는다. 운영자·배포 도구·Controller의 Kubernetes API 권한은 RBAC으로, Pod 사이 실제 통신은 NetworkPolicy로 각각 제한한다.
 
-### 5.2.3. 같은 Namespace 내부 Workload 통제
+### 5.3. CNI 후보 비교
 
-같은 `prod` Namespace에 배치된 Pod라도 모든 Pod 간 통신을 허용하지 않는다. Application Workload의 Ingress·Egress를 기본 차단하고, 역할상 필요한 내부 연결만 NetworkPolicy로 허용한다.
+CNI는 Pod 생성 시 Pod IP와 네트워크 경로를 구성하는 Kubernetes 네트워크 플러그인이다. CNI마다 Pod IP를 얻는 방식, Node 간 통신 경로, NetworkPolicy·관측 기능, 운영 범위가 달라진다.
 
-| 출발 Workload | Namespace 내부 허용 대상 | 목적 |
+> **관련 개념**
+>
+> Pod별 네트워크 네임스페이스, `eth0`·`veth`, Pod IP가 Node·VPC와 연결되는 경로는 [CNI: Pod IP와 네트워크 경로 구성](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cni-pod-network-path)에 정리하였다.
+
+V3는 NetworkPolicy로 Workload·Namespace·TCP/UDP 포트 단위 통신을 제한한다. HTTP 경로·도메인 단위 정책은 현재 적용 범위에 포함하지 않는다.
+
+#### 5.3.1. Amazon VPC CNI
+
+Amazon VPC CNI는 EKS의 기본 Pod 네트워크 구현 후보다. Pod에 Worker Node ENI의 VPC Private IP를 할당하고, 다른 Node의 Pod에도 VPC 네트워크 경로로 통신하게 한다. 별도 Overlay 네트워크를 기본으로 구성하지 않아, V3에서 사용하는 ALB·Managed Node Group·Karpenter와 함께 구성할 수 있다.
+
+> **관련 개념**
+>
+> `aws-node`·`ipamd`의 Pod IP 할당 방식과 VPC가 다른 Node의 Pod IP까지 라우팅하는 과정은 [Amazon VPC CNI](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#amazon-vpc-cni)에 정리하였다.
+
+| V3 서비스 조건 | Amazon VPC CNI와의 관계 | 현재 판단 |
 | --- | --- | --- |
-| `resident-api` | RabbitMQ | Chat 요청 발행 |
-| AI 요청 Consumer | RabbitMQ·AI API | Chat 요청 소비, AI 처리 요청 |
-| 색인 Worker | AI API | 문서 색인 요청 |
-| AI API | `embedding-service` | GPU 벡터 생성 요청 |
-| RabbitMQ StatefulSet | RabbitMQ Replica | Queue 상태 동기화·장애 복구 |
-| 모든 Application Workload | CoreDNS | Service 이름을 Cluster 내부 주소로 해석 |
-
-따라서 `resident-api`·`manager-api`가 AI API 또는 `embedding-service`를 직접 호출하거나, AI 요청 Consumer·색인 Worker가 Qdrant·RunPod으로 직접 연결하는 경로는 허용하지 않는다. 정해진 API·Queue·Worker 흐름을 거치도록 제한해 침해·오작동 시 다른 Workload와 데이터 계층으로 확산되는 범위를 줄인다.
+| API·SSE·Consumer·AI API·GPU Pod가 AWS VPC 안에서 실행 | Pod가 VPC IP를 사용하고 Node 간 통신도 VPC 경로를 사용 | 적합 |
+| ALB가 API·SSE Pod에 직접 요청을 전달 | AWS Load Balancer Controller의 Pod IP Target 방식과 연동 가능 | 적합 |
+| Karpenter가 CPU·GPU Node를 동적으로 생성 | 새 Node의 `aws-node`가 Pod IP를 확보·할당 | 적합 |
+| `resident-api → RabbitMQ`, Consumer → AI API처럼 Workload·포트 단위 통제 | EKS NetworkPolicy 기능으로 Kubernetes 표준 L3/L4 정책 적용 가능 | 현재 요구 충족 가능 |
+| MySQL·Redis·Qdrant·S3·RunPod 등 Cluster 밖 대상 접근 | Pod VPC IP를 기준으로 VPC 경로·Security Group·NAT·IAM을 함께 통제 가능 | 적합 |
