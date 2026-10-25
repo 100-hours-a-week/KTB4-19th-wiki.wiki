@@ -19,7 +19,7 @@
 
 ---
 
-<a id="control-plane-worker-node"></a>
+<a name="control-plane-worker-node"></a>
 
 ## 1. Control Plane과 Worker Node
 
@@ -54,7 +54,7 @@ EKS에서는 API Server·Scheduler·Controller Manager·etcd의 실행, 고가�
 
 ---
 
-<a id="eks-control-plane-x-eni"></a>
+<a name="eks-control-plane-x-eni"></a>
 
 ## 2. EKS Control Plane과 X-ENI
 
@@ -76,7 +76,7 @@ Worker Node ── X-ENI ──────────────────�
 
 ---
 
-<a id="kubernetes-api-endpoint"></a>
+<a name="kubernetes-api-endpoint"></a>
 
 ## 3. Kubernetes API Endpoint
 
@@ -102,7 +102,7 @@ EKS Control Plane
 
 ---
 
-<a id="network-access-kubernetes-auth"></a>
+<a name="network-access-kubernetes-auth"></a>
 
 ## 4. 네트워크 접근과 Kubernetes 권한
 
@@ -130,7 +130,7 @@ Access Policy와 RBAC을 함께 부여하면 권한은 합쳐진다. 따라서 �
 
 ---
 
-<a id="managed-node-group-details"></a>
+<a name="managed-node-group-details"></a>
 
 ## 5. Managed Node Group: Node 생성·초기화·표준 AMI
 
@@ -189,7 +189,7 @@ Managed Node Group에서 표준 EKS Optimized AMI를 쓴다고 해서 Amazon VPC
 
 ---
 
-<a id="user-data-bootstrap-nodeadm"></a>
+<a name="user-data-bootstrap-nodeadm"></a>
 
 ### User Data·Bootstrap·nodeadm
 
@@ -244,7 +244,7 @@ AWS IAM Authenticator는 운영자가 Node에 SSH·SSM으로 접속하도록 권
 
 ---
 
-<a id="cluster-autoscaler-karpenter-comparison"></a>
+<a name="cluster-autoscaler-karpenter-comparison"></a>
 
 ## 6. Cluster Autoscaler와 Karpenter 비교
 
@@ -330,7 +330,7 @@ limits.cpu / limits.memory / GPU 상한
 
 ---
 
-<a id="karpenter"></a>
+<a name="karpenter"></a>
 
 ## 7. Karpenter
 
@@ -561,7 +561,7 @@ NodePool 총 CPU 상한 도달 또는 조건에 맞는 EC2 공급 부족
 
 ---
 
-<a id="eks-auto-mode-node-operations"></a>
+<a name="eks-auto-mode-node-operations"></a>
 
 ## 8. EKS Auto Mode Node 접근과 장애 분석
 
@@ -595,7 +595,7 @@ AWS는 보안 패치와 Node 구성요소 갱신을 기존 Node에 직접 적용
 
 ---
 
-<a id="cni-pod-network-path"></a>
+<a name="cni-pod-network-path"></a>
 
 ## 9. CNI: Pod IP와 네트워크 경로 구성
 
@@ -642,7 +642,7 @@ Pod가 `eth0`으로 보낸 패킷은 연결된 Node 측 `veth-*`로 전달된다
 
 ---
 
-<a id="amazon-vpc-cni"></a>
+<a name="amazon-vpc-cni"></a>
 
 ## 10. Amazon VPC CNI
 
