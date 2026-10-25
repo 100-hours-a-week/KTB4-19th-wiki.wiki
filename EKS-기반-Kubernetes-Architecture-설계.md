@@ -20,7 +20,7 @@ Kubernetes·EKS 관련 개념과 기술적 사실은 별도 문서에 정리하�
 >
 > EKS·Kubernetes 기반 개념의 상세 설명은 [Kubernetes 운영 기반 개념 정리](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)에 정리하였다.
 
-<a id="architecture-overview"></a>
+<a name="architecture-overview"></a>
 
 ## 1. 전체 인프라·환경 구조
 
@@ -69,7 +69,7 @@ Namespace, RBAC, ResourceQuota, 전용 Node Group으로 환경 간 영향을 충
 - 운영 환경에 더 강한 접근 격리와 변경 승인 절차가 요구되는 경우
 - 추가 Cluster의 비용과 운영 부담을 감당할 Platform 운영 역량이 확보된 경우
 
-<a id="network-foundation"></a>
+<a name="network-foundation"></a>
 
 ## 2. EKS 네트워크 기반 구조
 
@@ -100,7 +100,7 @@ ALB는 두 개를 만들지 않는다. 하나의 AWS 관리형 ALB가 두 AZ에 
 
 네트워크 기반을 정했으므로, 다음으로 EKS가 Control Plane에서 관리하는 범위와 V3 Platform 팀이 계속 결정해야 하는 운영 범위를 구분한다.
 
-<a id="control-plane-boundary"></a>
+<a name="control-plane-boundary"></a>
 
 ## 3. EKS Control Plane 운영 경계
 
@@ -145,7 +145,7 @@ EKS Private Endpoint → EKS Control Plane
 
 이 선택으로 Public API의 인터넷 노출과 Client VPN의 상시 Endpoint·연결 비용을 피한다. 대신 운영자는 관리용 EC2를 경유해야 하며, 여러 Private 운영 도구를 다수의 운영자가 일상적으로 사용하게 되면 Client VPN 도입을 다시 검토한다.
 
-<a id="worker-node-options"></a>
+<a name="worker-node-options"></a>
 
 ## 4. Worker Node 실행 방식 비교
 
@@ -449,7 +449,7 @@ Self-managed는 Node 등록·AMI 교체·업데이트·Drain 절차까지 팀이
 
 따라서 V3는 **EKS Control Plane + Managed Node Group의 기본 용량 + 직접 운영하는 Karpenter의 탄력 확장**으로 운영한다. Fargate는 기본 실행 방식이 아니라, 기존 Node 여유 용량보다 Pod 단위 실행이 유리한 단발·단기 작업에만 조건부로 병행한다.
 
-<a id="cni-network-policy-requirements"></a>
+<a name="cni-network-policy-requirements"></a>
 
 ## 5. CNI·NetworkPolicy
 
