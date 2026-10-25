@@ -16,6 +16,7 @@
 8. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
 9. [CNI: Pod IP와 네트워크 경로 구성](#cni-pod-network-path)
 10. [Amazon VPC CNI](#amazon-vpc-cni)
+11. [Calico](#calico)
 
 ---
 
@@ -703,5 +704,148 @@ Pod B (Node B)
 
 Amazon VPC CNI의 기본 역할은 Pod IP와 통신 경로 구성이다. Pod Label·Namespace·TCP/UDP 포트를 기준으로 통신을 제한하려면 EKS NetworkPolicy 기능을 활성화하고 `NetworkPolicy` 리소스를 적용한다.
 
+---
+
+<a name="calico"></a>
+
+## 11. Calico
+
+### Calico의 역할과 구성요소
+
+Calico는 Kubernetes Pod 네트워크를 직접 구성할 수 있는 CNI다. Calico를 주 CNI로 사용하면 Pod IP 할당과 Node 간 통신 경로 구성을 Calico가 담당한다. NetworkPolicy 기능도 제공하지만, 정책 종류와 적용 방식은 뒤에서 별도로 다룬다.
+
+```text
+Kubernetes API
+      │ Pod·Node·Namespace 상태 변화
+      ▼
+calico-kube-controllers Deployment
+      │ Cluster 상태 동기화
+      ▼
+calico-node DaemonSet
+      │ 각 Worker Node의 네트워크 구성 적용
+      ▼
+Pod 네트워크
+```
+
+| 구성요소 | 형태 | 실행 위치 | 역할 |
+| --- | --- | --- | --- |
+| `calico-node` | DaemonSet | 모든 Worker Node | 해당 Node의 Pod 네트워크 경로와 정책 규칙을 적용 |
+| `calico-kube-controllers` | Deployment | Replica 수만큼 선택된 Node | Kubernetes API의 Pod·Node·Namespace 상태를 보고 Calico 상태를 동기화 |
+| Calico CNI plugin | Node의 CNI 실행 프로그램 | Pod가 생성되는 Worker Node | Pod 생성 시 호출되어 네트워크 설정을 수행 |
+
+`calico-node` DaemonSet은 Worker Node마다 `calico-node` Pod를 하나씩 만든다. `calico-kube-controllers`는 모든 Node에 필요하지 않은 중앙 동기화 역할이므로 Deployment로 실행된다. 반면 Calico CNI plugin은 계속 실행되는 Pod가 아니라, kubelet·Container Runtime이 새 Pod의 Pod Sandbox를 준비할 때 호출하는 Node의 실행 프로그램이다.
+
+```text
+새 Pod를 Node A에 생성
+    ↓
+Container Runtime이 Pod Sandbox 준비
+    ↓
+Calico CNI plugin 실행
+    ↓
+Pod 네트워크 설정 완료
+```
+
+### Calico는 Pod IP를 어떻게 나누는가?
+
+Calico는 Worker Node ENI에서 Pod IP를 받아 오지 않는다. 대신 `IPPool`에 정의한 Pod IP 범위에서 Node별 IP Block을 나누고, 각 Node가 자기 Block 안의 IP를 Pod에 할당한다.
+
+```text
+Calico IPPool: 172.16.0.0/16
+        ↓
+Node별 IP Block 할당
+        ↓
+Node A: 172.16.0.0/26        Node B: 172.16.0.64/26
+        ↓                           ↓
+Pod A: 172.16.0.1/32          Pod C: 172.16.0.65/32
+Pod B: 172.16.0.2/32
+```
+
+| 구분 | 의미 |
+| --- | --- |
+| `IPPool` | Calico가 Cluster의 Pod에 할당할 수 있도록 정의한 전체 IP 범위 |
+| Node IP Block | `IPPool`에서 특정 Node가 Pod IP를 배정하도록 맡은 IP 묶음 |
+| Pod IP `/32` | Node가 Block 안에서 Pod 하나에 할당한 단일 IP. Node 내부에서는 이 IP를 해당 Pod의 `cali*` veth로 보내는 경로로 사용 |
+
+예를 들어 Node A가 `172.16.0.0/26` Block을 받으면, Node A에 생성되는 Pod는 이 범위 안에서 하나씩 IP를 받는다. `/26`은 Node A가 사용할 수 있는 Pod IP 묶음이고, `/32`는 그중 Pod 하나를 정확히 가리키는 주소다.
+
+Node별 IP Block은 Pod가 처음 배치될 때 필요에 따라 확보된다. Block이 너무 크면 Node당 남는 IP가 많아져 IPPool이 조각날 수 있고, 너무 작으면 Node가 더 자주 새 Block을 확보하고 관리해야 한다. 따라서 실제 Block 크기는 Calico를 주 CNI로 선택한 뒤 Node당 예상 Pod 수와 Cluster 규모를 기준으로 정한다.
+
+Amazon VPC CNI와 Pod IP 출처가 다르다.
+
+| 구분 | Amazon VPC CNI | Calico를 주 CNI로 사용할 때 |
+| --- | --- | --- |
+| Pod IP 출처 | Worker Node ENI의 Secondary IP 또는 Prefix | Calico `IPPool` |
+| IP를 Node에 준비하는 구성요소 | `aws-node` 안의 `ipamd` | Calico IPAM |
+| Pod IP 대역 | VPC Subnet 대역 | Calico가 정의한 Pod IP 대역 |
+
+### 다른 Node의 Pod에는 어떻게 전달하는가?
+
+Calico는 Pod IP Block과 Node의 연결 정보를 바탕으로, 목적지 Pod가 어느 Node에 있는지에 대한 경로를 각 Worker Node의 Linux 라우팅 테이블에 구성한다. `calico-node`는 Pod·Node 변화에 맞춰 이 경로를 최신 상태로 유지하고, 실제 패킷은 Linux 네트워크가 해당 경로를 따라 전달한다.
+
+```text
+Node A의 Pod A                               Node B의 Pod B
+
+Pod A eth0
+    ↓
+Node A의 cali-A veth
+    ↓
+Linux 라우팅 규칙
+"172.16.0.64/26은 Node B에 있음"
+    ↓
+Node A에서 Node B로 전달
+    ↓
+Node B의 Linux 라우팅 규칙
+"172.16.0.65/32는 cali-B veth 뒤에 있음"
+    ↓
+Node B의 cali-B veth → Pod B eth0
+```
+
+같은 Node에 있는 Pod끼리는 Node 밖으로 나가지 않는다. Node의 Linux 라우팅이 출발 Pod의 `cali*` veth에서 목적지 Pod의 `cali*` veth로 바로 전달한다.
+
+위 흐름에서 Node A가 Node B까지 패킷을 보내는 방식은 Calico 네트워크 모드에 따라 달라진다. 다음에서 BGP 직접 라우팅, VXLAN Overlay, IP-in-IP Overlay를 구분한다.
+
+<a name="calico-bgp"></a>
+
+### BGP 직접 라우팅
+
+BGP(Border Gateway Protocol)는 네트워크 장비가 IP 대역의 경로를 서로 알리는 표준 라우팅 규약이다. Calico는 BGP를 사용해 각 Node가 담당하는 Pod IP Block의 위치를 다른 Node에 알릴 수 있다. 즉 BGP는 Calico가 만든 기능이 아니라, Calico가 Node 간 경로 공유에 활용할 수 있는 방식이다.
+
+```text
+Node A
+Node IP: 10.0.1.10
+Pod IP Block: 172.16.0.0/26
+
+Node B
+Node IP: 10.0.2.10
+Pod IP Block: 172.16.0.64/26
+```
+
+Node B는 BGP로 Node A에 다음 경로를 광고한다.
+
+```text
+"172.16.0.64/26 대역은 내가 담당한다.
+ 이 대역으로 가는 패킷은 Node B(10.0.2.10)로 보내라."
+```
+
+Node A는 이 정보를 받아 Linux 라우팅 테이블에 경로를 등록한다.
+
+```text
+목적지 Pod IP 대역: 172.16.0.64/26
+다음 홉: Node B (10.0.2.10)
+```
+
+따라서 Node A의 Pod가 `172.16.0.65`로 요청하면, Linux는 이 IP가 `172.16.0.64/26` 대역에 포함된 것을 확인하고 Node B 방향으로 패킷을 보낸다. Node B는 자기 Node 안의 `/32 → cali* veth` 경로를 따라 목적지 Pod에 전달한다.
+
+```text
+Pod A (172.16.0.1)
+    ↓
+Node A Linux 라우팅
+    ↓  Pod IP 패킷을 그대로 전달
+Node A eth0 → Node B eth0
+    ↓
+Node B Linux 라우팅
+    ↓
+Pod B (172.16.0.65)
+```
 
 
