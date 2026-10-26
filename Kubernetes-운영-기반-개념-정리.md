@@ -16,7 +16,10 @@
 8. [EKS Auto Mode Node 접근과 장애 분석](#eks-auto-mode-node-operations)
 9. [CNI: Pod IP와 네트워크 경로 구성](#cni-pod-network-path)
 10. [Amazon VPC CNI](#amazon-vpc-cni)
-11. [Calico](#calico)
+11. [Calico 기본 구성](#calico-overview)
+12. [Calico Node 간 통신 방식](#calico-routing)
+13. [Calico NetworkPolicy](#calico-network-policy)
+14. [Calico 데이터플레인: iptables와 eBPF](#calico-dataplane)
 
 ---
 
@@ -639,7 +642,7 @@ Pod B 네트워크 네임스페이스
 └─ eth0       : veth-b의 반대편
 ```
 
-Pod가 `eth0`으로 보낸 패킷은 연결된 Node 측 `veth-*`로 전달된다. 이후 Node의 Linux 네트워크 규칙이 패킷을 Node의 기본 네트워크 인터페이스로 전달해 VPC 대상과 통신하게 한다. CNI는 Pod 생성 시 이 인터페이스와 경로를 구성하며, 매 패킷을 대신 전달하는 서버는 아니다.
+Pod가 `eth0`으로 보낸 패킷은 연결된 Node 측 `veth-*`로 전달된다. 이후 Node의 Linux 네트워크 규칙이 목적지 경로를 확인한다. 같은 Node의 Pod라면 목적지 Pod의 veth로 바로 보내고, 다른 Node 또는 Cluster 밖 대상이라면 CNI가 구성한 Node 기본 인터페이스·터널 경로를 따라 전달한다. CNI는 Pod 생성 시 이 인터페이스와 경로를 구성하며, 매 패킷을 대신 전달하는 서버는 아니다.
 
 ---
 
@@ -707,8 +710,9 @@ Amazon VPC CNI의 기본 역할은 Pod IP와 통신 경로 구성이다. Pod Lab
 ---
 
 <a name="calico"></a>
+<a name="calico-overview"></a>
 
-## 11. Calico
+## 11. Calico 기본 구성
 
 ### Calico의 역할과 구성요소
 
@@ -716,15 +720,12 @@ Calico는 Kubernetes Pod 네트워크를 직접 구성할 수 있는 CNI다. Cal
 
 ```text
 Kubernetes API
-      │ Pod·Node·Namespace 상태 변화
-      ▼
-calico-kube-controllers Deployment
-      │ Cluster 상태 동기화
-      ▼
-calico-node DaemonSet
-      │ 각 Worker Node의 네트워크 구성 적용
-      ▼
-Pod 네트워크
+├─ calico-kube-controllers Deployment
+│    └─ Cluster 상태 동기화
+│
+└─ calico-node DaemonSet
+     └─ 각 Worker Node의 네트워크 경로·정책 구성
+          └─ Pod 네트워크
 ```
 
 | 구성요소 | 형태 | 실행 위치 | 역할 |
@@ -768,6 +769,8 @@ Pod B: 172.16.0.2/32
 
 예를 들어 Node A가 `172.16.0.0/26` Block을 받으면, Node A에 생성되는 Pod는 이 범위 안에서 하나씩 IP를 받는다. `/26`은 Node A가 사용할 수 있는 Pod IP 묶음이고, `/32`는 그중 Pod 하나를 정확히 가리키는 주소다.
 
+새 Pod가 생성되면 해당 Node의 Calico CNI plugin이 Calico IPAM을 호출해 IP Block 안의 IP 하나를 할당받고, Pod가 삭제되면 CNI 삭제 과정에서 그 IP를 다시 반환한다.
+
 Node별 IP Block은 Pod가 처음 배치될 때 필요에 따라 확보된다. Block이 너무 크면 Node당 남는 IP가 많아져 IPPool이 조각날 수 있고, 너무 작으면 Node가 더 자주 새 Block을 확보하고 관리해야 한다. 따라서 실제 Block 크기는 Calico를 주 CNI로 선택한 뒤 Node당 예상 Pod 수와 Cluster 규모를 기준으로 정한다.
 
 Amazon VPC CNI와 Pod IP 출처가 다르다.
@@ -778,12 +781,18 @@ Amazon VPC CNI와 Pod IP 출처가 다르다.
 | IP를 Node에 준비하는 구성요소 | `aws-node` 안의 `ipamd` | Calico IPAM |
 | Pod IP 대역 | VPC Subnet 대역 | Calico가 정의한 Pod IP 대역 |
 
+<a name="calico-routing"></a>
+
+## 12. Calico Node 간 통신 방식
+
+Calico가 IPPool에서 Pod IP를 나눈 뒤에는, 다른 Node에 있는 목적지 Pod까지 패킷을 전달할 경로가 필요하다. 먼저 Node 내부와 Node 사이의 기본 경로를 보고, 그다음 BGP·VXLAN·IP-in-IP 방식을 구분한다.
+
 ### 다른 Node의 Pod에는 어떻게 전달하는가?
 
 Calico는 Pod IP Block과 Node의 연결 정보를 바탕으로, 목적지 Pod가 어느 Node에 있는지에 대한 경로를 각 Worker Node의 Linux 라우팅 테이블에 구성한다. `calico-node`는 Pod·Node 변화에 맞춰 이 경로를 최신 상태로 유지하고, 실제 패킷은 Linux 네트워크가 해당 경로를 따라 전달한다.
 
 ```text
-Node A의 Pod A                               Node B의 Pod B
+Node A의 Pod A
 
 Pod A eth0
     ↓
@@ -847,5 +856,271 @@ Node B Linux 라우팅
     ↓
 Pod B (172.16.0.65)
 ```
+
+| 구성요소 | BGP 직접 라우팅에서의 역할 |
+| --- | --- |
+| BIRD | Node 간 BGP 피어링을 유지하고 Pod IP Block 경로를 광고·수신 |
+| Felix | Pod·Node 상태에 맞춰 Node의 Linux 네트워크 데이터 플레인(인터페이스·라우팅·정책 규칙)을 유지 |
+
+BIRD와 Felix는 실제 Pod 패킷을 중계하지 않는다. BIRD는 경로 정보를 교환하고, Felix는 Node의 네트워크 규칙을 관리하며, 실제 패킷 전달은 Linux 커널이 처리한다.
+
+다만 BGP로 Node들이 `Pod IP Block → 대상 Node` 경로를 교환했다고 해서 AWS VPC가 Pod IP 대역의 위치를 자동으로 아는 것은 아니다. 서로 다른 VPC Subnet·AZ의 Node 사이에서 원본 Pod IP 패킷을 직접 전달하려면 VPC 쪽에도 해당 Pod IP 대역의 경로를 구성할 수 있어야 한다. 이 조건을 피하려는 경우에는 다음 VXLAN Overlay 방식을 사용할 수 있다.
+
+<a name="calico-vxlan"></a>
+
+### VXLAN Overlay
+
+VXLAN은 VPC가 Calico Pod IP 대역을 직접 라우팅하지 않아도, Node IP만으로 다른 Node의 Pod까지 패킷을 전달할 수 있게 하는 Overlay 방식이다. Node A는 목적지 Pod IP가 속한 IP Block을 보고 목적지 Node를 찾고, 원래 Pod 패킷을 Node A IP → Node B IP의 UDP 패킷으로 감싼다.
+
+```text
+Node A
+Node IP: 10.0.1.10
+Pod A: 172.16.0.1
+
+Node B
+Node IP: 10.0.2.10
+Pod B: 172.16.0.65
+```
+
+Node A에는 다음과 같은 VXLAN 경로가 구성된다.
+
+```text
+172.16.0.64/26 → vxlan.calico → Node B VTEP (10.0.2.10)
+```
+
+`vxlan.calico`는 Linux가 만든 VXLAN 터널 인터페이스다. 실제 ENI나 별도 EC2가 아니라, Pod 패킷을 감싸서 내보내고 상대 Node에서 다시 꺼내는 가상 인터페이스다. VTEP(VXLAN Tunnel Endpoint)은 각 Node에서 이 터널이 시작·종료되는 논리적 출입구이며, 보통 해당 Node의 IP를 이용해 VXLAN 패킷을 주고받는다.
+
+```text
+Pod A (172.16.0.1)
+    ↓
+Node A cali-A veth → Linux 라우팅 → vxlan.calico
+    ↓  캡슐화
+
+바깥 패킷: Node A IP → Node B IP
+            10.0.1.10 → 10.0.2.10, UDP 4789
+
+안쪽 패킷: Pod A IP → Pod B IP
+            172.16.0.1 → 172.16.0.65
+    ↓
+Node A eth0 → VPC → Node B eth0
+    ↓  역캡슐화
+Node B vxlan.calico → Linux 라우팅 → cali-B veth
+    ↓
+Pod B (172.16.0.65)
+```
+
+VXLAN에서는 Calico가 Node별 Pod IP Block과 VTEP(Node IP) 연결 정보를 관리해 목적지 Node를 찾는다. VXLAN 패킷 전달에는 Node 간 BGP 경로 교환이 필요 없다. VPC는 바깥 패킷의 목적지인 Node B IP까지만 알면 되고, Calico Pod IP는 VXLAN 터널 안에서만 사용된다.
+
+같은 Node에 있는 Pod끼리는 VXLAN 터널을 거치지 않는다. `cali*` veth와 Node의 Linux 라우팅만으로 바로 통신한다.
+
+<a name="calico-ip-in-ip"></a>
+
+### IP-in-IP Overlay
+
+IP-in-IP도 VXLAN처럼 Pod IP 대역을 VPC에 직접 라우팅하지 않고, 원본 Pod 패킷을 Node IP 사이의 패킷으로 감싸 전달하는 Overlay 방식이다. 따라서 서로 다른 VPC Subnet·AZ의 Node 사이에서도 VPC는 목적지 Node IP까지만 알면 된다.
+
+```text
+Pod A (172.16.0.1)
+    ↓
+Node A의 IP-in-IP 터널 인터페이스
+    ↓  캡슐화
+
+바깥 IP 패킷: Node A IP → Node B IP
+                10.0.1.10 → 10.0.2.10
+                Protocol: 4 (IP-in-IP)
+
+안쪽 원본 IP 패킷: Pod A IP → Pod B IP
+                    172.16.0.1 → 172.16.0.65
+    ↓
+Node A eth0 → VPC → Node B eth0
+    ↓  역캡슐화
+Pod B (172.16.0.65)
+```
+
+바깥 IP 헤더의 `Protocol: 4`는 그 안에 IPv4 패킷이 한 번 더 들어 있다는 표준 식별 값이다. Node B Linux는 이 값을 보고 Calico가 구성한 IP-in-IP 터널 처리 경로로 전달한 뒤, 바깥 IP 헤더를 제거하고 안쪽 Pod IP 패킷을 목적지 Pod로 보낸다.
+
+VXLAN과 IP-in-IP는 모두 VPC가 Node IP만 알면 된다는 점은 같다. 차이는 터널 포장 형식이다.
+
+| 구분 | IP-in-IP | VXLAN |
+| --- | --- | --- |
+| 바깥 패킷 식별 | IP 헤더 `Protocol: 4` | UDP 목적지 포트 `4789`과 VXLAN 헤더 |
+| 패킷 구조 | IP 패킷 안에 원본 IP 패킷 | UDP·VXLAN 헤더 안에 원본 IP 패킷 |
+| 추가 헤더 | 비교적 작음 | UDP·VXLAN 헤더만큼 더 큼 |
+| 네트워크에서 허용할 항목 | IP-in-IP 프로토콜 | Node 간 UDP 4789 |
+
+<a name="calico-policy-dataplane"></a>
+<a name="calico-network-policy"></a>
+
+## 13. Calico NetworkPolicy
+
+앞 절에서는 Pod IP가 다른 Node까지 전달되는 경로를 다뤘다. 이 절에서는 그 경로를 이용해도 되는지 선언하는 Calico 정책을 정리한다. 실제 Node Linux에서 패킷을 처리하는 방식은 다음 절에서 다룬다.
+
+### 정책별 적용 범위와 표현 방식
+
+Calico는 Kubernetes 표준 `NetworkPolicy`를 해석해 적용할 수 있으며, 그보다 표현 범위가 넓은 Calico 전용 정책도 제공한다. 세 정책은 적용 범위와 규칙 처리 방식이 다르다.
+
+| 정책 | 적용 대상 | 할 수 있는 일 |
+| --- | --- | --- |
+| Kubernetes `NetworkPolicy` | 하나의 Namespace 안 Pod | 필요한 Ingress·Egress 통신을 Allow 규칙으로 정의하는 Kubernetes 표준 객체 |
+| Calico `NetworkPolicy` | 하나의 Namespace 안 Pod | `Allow`·`Deny`·`Log`·`Pass`, 규칙·정책 적용 순서 지원 |
+| Calico `GlobalNetworkPolicy` | 모든 Namespace의 Pod, 필요 시 Worker Node 네트워크 | Cluster 전체에 공통 통신 규칙 적용 |
+
+#### Kubernetes NetworkPolicy
+
+Kubernetes `NetworkPolicy`는 Pod Label로 대상 Pod를 선택하고, 어떤 출발지·목적지·포트의 Ingress 또는 Egress를 허용할지를 선언한다. 정책이 적용된 방향에서 허용 규칙에 포함되지 않은 통신은 차단된다.
+
+```text
+AI API Pod에 Egress 정책 적용
+    ↓
+AI API → embedding-service TCP 8080 허용
+    ↓
+그 외 목적지로의 Egress는 차단
+```
+
+여러 Kubernetes `NetworkPolicy`가 같은 Pod에 적용되면, 각 정책의 허용 규칙을 합친 결과가 적용된다. 따라서 특정 통신을 다른 Allow 규칙보다 우선해 명시적으로 차단하는 `Deny` 규칙이나, 정책 적용 순서·패킷 로그 기능은 Kubernetes 표준 정책에 없다.
+
+#### Calico NetworkPolicy
+
+Calico `NetworkPolicy`는 Namespace 안의 Workload Endpoint에 적용하는 Calico 전용 정책이다. Pod Label 기반 선택과 Ingress·Egress 방향 지정은 Kubernetes 정책과 비슷하지만, 규칙마다 수행할 동작과 정책 순서를 정할 수 있다.
+
+| 항목 | 의미 |
+| --- | --- |
+| `order` | 같은 Tier 안에서 숫자가 낮은 정책부터 적용하도록 지정 |
+| `Allow` | 패킷을 허용하고 규칙 처리를 끝냄 |
+| `Deny` | 패킷을 차단하고 규칙 처리를 끝냄 |
+| `Log` | 패킷 정보를 기록한 뒤 다음 규칙을 계속 확인 |
+| `Pass` | 현재 Tier의 나머지 정책을 건너뛰고 다음 Tier 또는 Profile 정책으로 넘김 |
+
+Calico 정책의 규칙은 위에서 아래 순서로 확인한다. `Allow` 또는 `Deny`에 일치하면 그 즉시 처리 결과가 결정되고, `Log`는 기록만 남긴 뒤 다음 규칙을 계속 확인한다.
+
+#### Calico GlobalNetworkPolicy
+
+Kubernetes `NetworkPolicy`와 Calico `NetworkPolicy`는 각각 하나의 Namespace 안에서 대상 Pod를 고른다. 같은 규칙을 `dev`·`staging`·`prod`에 반복 적용하려면 Namespace마다 정책을 만들어야 한다.
+
+`GlobalNetworkPolicy`는 Namespace에 속하지 않는다. 따라서 여러 Namespace에 있는 같은 역할의 Pod를 한 정책으로 고를 수 있다.
+
+| 고르는 대상 | 선택 기준 | 적용 예시 |
+| --- | --- | --- |
+| Cluster 전체 Pod | 모든 Namespace·Pod 선택 | 모든 Pod의 특정 외부 IP 대역 Egress 차단 |
+| 여러 환경의 Backend API | 환경 Namespace Label + `app=backend-api` Pod Label | `dev`·`staging`·`prod`의 Backend API에 같은 Ingress 규칙 적용 |
+| 특정 환경의 API | `prod` Namespace Label + `app=backend-api` Pod Label | `prod` API에만 별도 Ingress 규칙 적용 |
+
+`GlobalNetworkPolicy`도 Calico `NetworkPolicy`와 마찬가지로 `Allow`·`Deny`·`Log`·`Pass`, `Tier`·`order`를 사용할 수 있다. 차이는 규칙 기능이 아니라 **어디까지 한 정책으로 적용할 수 있는지**다.
+
+<a name="calico-dataplane"></a>
+
+## 14. Calico 데이터플레인: iptables와 eBPF
+
+앞에서 본 `NetworkPolicy`와 `GlobalNetworkPolicy`는 **어떤 Pod 통신을 허용·차단할지** 선언하는 객체다. 실제 패킷이 Worker Node를 지날 때 이 정책을 확인하는 방식은 `iptables` 또는 eBPF 데이터플레인으로 나뉜다.
+
+```text
+정책 YAML과 Pod·Namespace 상태
+        ↓
+Kubernetes API / Calico Datastore
+        ↓
+각 Worker Node의 Felix
+        ↓
+iptables 규칙·IP 집합 또는 eBPF 프로그램·BPF 맵 구성
+        ↓
+패킷이 Node를 지날 때 Allow 또는 Deny 결정
+```
+
+### 패킷이 다른 Node의 Pod로 갈 때
+
+`resident-api`가 Node A에 있고 RabbitMQ가 Node B에 있다고 가정한다.
+
+```text
+resident-api Pod eth0
+        ↓
+Node A의 veth
+        ↓
+Node A 정책 확인
+  └─ resident-api의 Egress가 RabbitMQ TCP 5672을 허용하는가?
+        ↓ Allow
+Linux 라우팅·BGP 직접 경로 또는 VXLAN·IP-in-IP 전달
+        ↓
+Node B 도착
+        ↓
+Node B 정책 확인
+  └─ RabbitMQ의 Ingress가 resident-api TCP 5672을 허용하는가?
+        ↓ Allow
+Node B의 RabbitMQ veth → RabbitMQ Pod eth0
+```
+
+Node A는 로컬 veth 번호로 출발 Pod를 식별한다. Node B는 패킷 안에 남아 있는 출발 Pod IP와 정책 대상 정보를 이용해 Ingress 정책을 확인한다. VXLAN·IP-in-IP를 사용할 때도 Node 간 이동 구간에만 바깥 Node IP 헤더가 추가될 뿐, 터널을 푼 뒤에는 원래 Pod IP를 기준으로 정책을 적용한다.
+
+여기서 `iptables`·eBPF는 **통신을 허용할지 판단하는 방식**이고, BGP·VXLAN·IP-in-IP는 **허용된 패킷을 다른 Node로 전달하는 방식**이다. 서로 대체하는 기술이 아니다.
+
+### iptables: 규칙 체인으로 정책을 확인
+
+`iptables`는 Linux 커널의 Netfilter 규칙 체계다. Felix는 Calico 정책을 `cali-...` 규칙 체인과 Pod IP 집합으로 변환한다. 패킷은 관련 체인에 들어가 조건을 위에서 아래로 확인하다가, 일치한 규칙의 `ACCEPT` 또는 `DROP` 결과를 따른다.
+
+```text
+공통 진입 체인
+  ├─ cali-resident-api veth에서 온 패킷인가?
+  │     └─ resident-api 전용 규칙 체인으로 이동
+  │
+  └─ cali-ai-consumer veth에서 온 패킷인가?
+        └─ ai-consumer 전용 규칙 체인으로 이동
+
+resident-api 전용 규칙 체인
+  ├─ 목적지가 RabbitMQ IP 집합인가?
+  ├─ TCP 5672인가?
+  │     └─ 맞으면 ACCEPT
+  └─ 나머지는 DROP
+```
+
+모든 Pod의 전용 규칙 체인을 끝까지 확인하는 것은 아니다. 공통 체인에서 어느 Pod의 패킷인지 확인한 뒤 해당 Pod의 규칙 체인으로 이동한다. 다만 선택된 체인 안에서는 규칙 순서와 조건을 따라 판단한다. Pod·정책이 많아질수록 체인·규칙·IP 집합의 관리량과 패킷이 확인해야 할 조건이 늘어날 수 있다.
+
+### eBPF: 프로그램이 BPF 맵을 조회해 정책을 확인
+
+eBPF 데이터플레인에서는 Felix가 패킷 경로에 eBPF 프로그램을 연결하고, Pod·정책 정보를 BPF 맵에 저장한다. 프로그램과 맵은 별개의 커널 객체다.
+
+```text
+eBPF 프로그램
+  └─ 패킷이 들어오면 실행되는 판단 코드
+
+BPF 맵
+  └─ 프로그램이 조회하는 Endpoint·정책·연결 상태 정보
+```
+
+Node A의 로컬 Pod에 대해서는 Endpoint 맵이 veth의 고유 번호인 `ifindex`와 Pod 정보를 연결한다.
+
+```text
+Endpoint 맵
+
+ifindex 118 → resident-api-1
+ifindex 119 → ai-consumer-1
+```
+
+`ifindex`는 veth마다 다르므로 같은 `resident-api` Replica라도 각각 다른 값을 가진다. 반면 정책 역할은 모두 `app=resident-api` Label을 기준으로 같은 정책을 적용받을 수 있다.
+
+패킷이 `resident-api`의 veth에서 Node로 들어오면 eBPF 프로그램은 `ifindex`로 출발 Pod를 찾고, 패킷 헤더의 목적지 IP·TCP/UDP·포트를 읽는다. 이어서 정책 맵에서 해당 통신의 허용 여부를 조회한다.
+
+```text
+ifindex 118
+  ↓
+resident-api 확인
+  ↓
+목적지 RabbitMQ, TCP 5672 확인
+  ↓
+(resident-api, RabbitMQ, TCP, 5672, Egress) 정책 조회
+  ↓
+ALLOW 또는 DENY
+```
+
+정책이 바뀌거나 Pod Replica가 늘면 Felix는 BPF 맵의 Endpoint·정책 데이터를 갱신한다. 프로그램은 이미 Node의 패킷 경로에 연결돼 있으므로, 매번 긴 규칙 체인을 새로 만들어 교체하는 대신 필요한 맵 데이터를 갱신해 처리할 수 있다. 실제 구현에서는 Endpoint 맵, 정책 맵, 연결 상태 맵처럼 목적별로 여러 BPF 맵을 함께 사용한다.
+
+### iptables와 eBPF의 차이
+
+| 구분 | iptables 데이터플레인 | eBPF 데이터플레인 |
+| --- | --- | --- |
+| 정책 판단 | 규칙 체인과 IP 집합의 조건을 따라 확인 | 커널에 연결된 프로그램이 BPF 맵을 조회 |
+| Node에 반영되는 형태 | `cali-...` 규칙 체인·IP 집합 | eBPF 프로그램·Endpoint/정책 등 BPF 맵 |
+| 정책·Pod 변경 시 | Felix가 규칙 체인과 IP 집합을 갱신 | Felix가 주로 BPF 맵 데이터를 갱신 |
+| 특성 | Linux의 기존 Netfilter 규칙 체계와 함께 동작 | 패킷 처리·정책 조회를 커널 프로그램으로 수행 |
+
+eBPF는 별도의 CNI가 아니다. Calico가 Pod IP 할당과 Node 간 전달 구성을 맡은 상태에서, **정책 패킷 처리를 Node Linux에서 수행하는 데이터플레인 선택지**다.
+
 
 
