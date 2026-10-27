@@ -547,26 +547,78 @@ Namespace 자체가 사람 또는 Pod의 접근 권한을 자동으로 차단하
 
 ### 5.3. CNI 후보 비교
 
-CNI는 Pod 생성 시 Pod IP와 네트워크 경로를 구성하는 Kubernetes 네트워크 플러그인이다. CNI마다 Pod IP를 얻는 방식, Node 간 통신 경로, NetworkPolicy·관측 기능, 운영 범위가 달라진다.
+CNI는 Pod 생성 시 Pod IP와 네트워크 경로를 구성하는 Kubernetes 네트워크 플러그인이다. 앞에서 정한 통신 경계를 실제로 적용하려면, Pod IP·Node 간 전달 경로·NetworkPolicy를 어떤 방식으로 구성할지 결정해야 한다.
 
 > **관련 개념**
 >
 > Pod별 네트워크 네임스페이스, `eth0`·`veth`, Pod IP가 Node·VPC와 연결되는 경로는 [CNI: Pod IP와 네트워크 경로 구성](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cni-pod-network-path)에 정리하였다.
 
-V3는 NetworkPolicy로 Workload·Namespace·TCP/UDP 포트 단위 통신을 제한한다. HTTP 경로·도메인 단위 정책은 현재 적용 범위에 포함하지 않는다.
+#### 5.3.1. V3에서 고려할 점
 
-#### 5.3.1. Amazon VPC CNI
+V3는 AWS EKS·VPC 안에서 Application Pod를 운영한다. On-premise·Multi-cloud로 동일한 Pod 네트워크를 옮겨야 한다는 요구는 현재 없다. 따라서 CNI 후보를 비교할 때는 기능 수보다, 이미 정한 통신 경계를 어떤 방식으로 구현하는지가 중요하다.
 
-Amazon VPC CNI는 EKS의 기본 Pod 네트워크 구현 후보다. Pod에 Worker Node ENI의 VPC Private IP를 할당하고, 다른 Node의 Pod에도 VPC 네트워크 경로로 통신하게 한다. 별도 Overlay 네트워크를 기본으로 구성하지 않아, V3에서 사용하는 ALB·Managed Node Group·Karpenter와 함께 구성할 수 있다.
+| 고려할 점 | V3의 현재 조건 |
+| --- | --- |
+| ALB 연결 | 외부 요청은 ALB를 거쳐 API·SSE Workload에만 전달. Pod IP Target 또는 Instance Target은 Ingress 설계에서 별도로 결정 |
+| 통신 정책 수준 | API·Consumer·AI API·RabbitMQ 사이의 Label·Namespace·TCP/UDP 포트 기준 L3/L4 통제가 필요. API 경로별 공개 분리나 외부 SaaS 도메인 Allowlist 요구가 없어 HTTP 경로·도메인 정책은 현재 제외 |
+| Node 추가 | Karpenter가 CPU·GPU Node를 동적으로 추가해도 Pod IP 할당과 NetworkPolicy 적용 기준이 새 Node에 동일하게 준비되어야 함 |
+| Cluster 밖 Egress | MySQL·Redis·Qdrant·S3·RunPod은 Cluster 밖에 있으므로, 필요한 Workload만 접근하도록 NetworkPolicy와 VPC Route·Security Group·NAT·IAM을 함께 적용 |
+| 운영·장애 분석 | Chat 응답 지연·SSE 미전달·Consumer 실패 시 정책 차단, DNS·Route·Security Group·NAT 문제를 구분할 기본 로그·진단 경로가 필요. 고급 Flow 관측은 필수 조건으로 두지 않음 |
 
-> **관련 개념**
->
-> `aws-node`·`ipamd`의 Pod IP 할당 방식과 VPC가 다른 Node의 Pod IP까지 라우팅하는 과정은 [Amazon VPC CNI](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#amazon-vpc-cni)에 정리하였다.
+V3는 EKS Auto Mode처럼 CNI 구현 방식까지 AWS에 고정하지 않는다. Platform 팀이 CNI Add-on과 NetworkPolicy를 운영한다. 기본 차단 후 필요한 경로만 Allow하고, 차단 시도와 정책 변경 이력은 남긴다. 다만 자체 Pod IPPool·Overlay, Allow보다 우선하는 명시적 `Deny`·`Tier` 정책은 현재 필수 요구로 정하지 않았으며, AWS VPC·ALB·Security Group·IAM 기반을 유지하면서 위 조건을 가장 단순하게 충족하는 방식을 비교한다.
 
-| V3 서비스 조건 | Amazon VPC CNI와의 관계 | 현재 판단 |
+#### 5.3.2. Amazon VPC CNI
+
+Amazon VPC CNI는 EKS의 기본 CNI다. Pod에 별도 Overlay 대역을 만들지 않고, VPC Private IP를 그대로 할당해 AWS VPC 네트워크 안에서 Pod를 구성한다.
+
+| 구분 | Amazon VPC CNI의 특징 | V3에서의 의미 |
 | --- | --- | --- |
-| API·SSE·Consumer·AI API·GPU Pod가 AWS VPC 안에서 실행 | Pod가 VPC IP를 사용하고 Node 간 통신도 VPC 경로를 사용 | 적합 |
-| ALB가 API·SSE Pod에 직접 요청을 전달 | AWS Load Balancer Controller의 Pod IP Target 방식과 연동 가능 | 적합 |
-| Karpenter가 CPU·GPU Node를 동적으로 생성 | 새 Node의 `aws-node`가 Pod IP를 확보·할당 | 적합 |
-| `resident-api → RabbitMQ`, Consumer → AI API처럼 Workload·포트 단위 통제 | EKS NetworkPolicy 기능으로 Kubernetes 표준 L3/L4 정책 적용 가능 | 현재 요구 충족 가능 |
-| MySQL·Redis·Qdrant·S3·RunPod 등 Cluster 밖 대상 접근 | Pod VPC IP를 기준으로 VPC 경로·Security Group·NAT·IAM을 함께 통제 가능 | 적합 |
+| Pod IP | Node ENI의 Secondary IP 또는 Prefix IP를 Pod에 할당 | Pod가 VPC에서 라우팅 가능한 Private IP를 사용 |
+| Node 간 통신 | Pod IP를 목적지로 VPC 네트워크를 통해 전달 | 별도 Overlay·BGP 경로를 구성하지 않아도 다른 Node의 Pod와 통신 |
+| ALB 연결 | Ingress에서 Pod IP를 Target으로 등록할 수 있음 | 외부 ALB가 `resident-api`·`manager-api`·`sse-connection` Pod에 직접 전달하는 구성을 선택할 수 있음 |
+| 정책 | EKS의 Kubernetes `NetworkPolicy` 적용 기능을 활성화하면 `aws-network-policy-agent`가 eBPF로 Label·Namespace·TCP/UDP 포트 기준 L3/L4 정책 적용 | API·Consumer·AI API·RabbitMQ 사이의 현재 통신 경계를 표현 가능 |
+| Node 추가 | 새 Node마다 `aws-node`가 Pod IP를 준비 | Karpenter가 CPU·GPU Node를 추가해도 같은 VPC IP·정책 기준을 적용 |
+
+각 Worker Node의 `aws-node` DaemonSet 안의 `ipamd`가 Node ENI에 Secondary IP 또는 Prefix IP를 확보하고, 그중 Pod에 사용할 IP를 할당한다. CNI plugin은 할당된 IP를 Pod의 `eth0`·`veth`와 라우팅에 연결한다. 이 때문에 Pod 수는 Subnet의 남은 IP와 EC2 인스턴스별 ENI·IP 한도의 영향을 받는다.
+
+> **세부 동작 정리**
+>
+> `aws-node`·`ipamd`가 ENI Secondary IP·Prefix IP를 확보하는 과정, Prefix delegation, 다른 Node의 Pod IP까지 VPC가 라우팅하는 세부 구조는 [Amazon VPC CNI](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#amazon-vpc-cni)에 정리하였다.
+
+##### V3 통신 정책에 적용하는 범위
+
+Amazon VPC CNI는 Calico처럼 자체 `IPPool`에서 Pod IP를 나누거나 BGP·VXLAN·IP-in-IP 전달 방식을 선택하지 않는다. 명시적 `Deny`·`Log`·`Tier` 같은 Calico 확장 정책도 제공하지 않는다.
+
+현재 V3에는 Kubernetes 표준 L3/L4 Allow 정책으로 충분하다. API·Consumer·AI API·RabbitMQ 사이에 필요한 Label·Namespace·TCP/UDP 포트만 허용하고, 나머지 경로는 기본 차단한다.
+
+##### 차단·경로 문제 확인
+
+| 확인하려는 문제 | 확인 경로 |
+| --- | --- |
+| Pod 통신이 NetworkPolicy에 막혔는가 | EKS VPC CNI 정책 로그를 활성화해 `DENY` 기록 확인 |
+| 누가 정책을 바꿨는가 | EKS Control Plane 감사 로그 확인 |
+| ALB가 API·SSE Pod에 전달하지 못하는가 | ALB Target 상태·헬스 체크 확인 |
+| VPC 네트워크 경로가 막혔는가 | VPC Flow Logs, Security Group, Route Table, NAT 설정 확인 |
+
+`iptables`는 `kube-proxy`의 Service 전달이나 VPC CNI의 SNAT 처리에도 사용될 수 있다. 반면 Kubernetes `NetworkPolicy`는 EKS의 `aws-network-policy-agent`가 eBPF로 적용한다.
+
+#### 5.3.3. Calico
+
+Calico는 VPC ENI가 아니라 자체 `IPPool`에서 Pod IP를 나누고, Node 간 Pod 통신 경로와 정책 데이터플레인을 직접 구성할 수 있는 CNI다. `calico-node`의 Felix가 각 Node에 라우팅과 정책 규칙을 적용한다.
+
+| 구분 | Calico의 특징 | V3에서 확인할 점 |
+| --- | --- | --- |
+| Pod IP | Calico `IPPool`에서 Pod IP를 Node별 Block으로 나누고 Pod에 할당 | VPC Private IP가 아닌 별도 Pod 대역을 운영할지 판단 필요 |
+| Node 간 통신 | BGP 직접 라우팅·VXLAN·IP-in-IP 중 선택 | Pod IP Target을 유지하려면 ALB에서 Calico Pod IP까지의 라우팅·Controller 지원을 검증. Node IP·NodePort를 Target으로 하는 Instance Target도 후보 |
+| 정책 | Kubernetes `NetworkPolicy` 외에 Calico `NetworkPolicy`·`GlobalNetworkPolicy` 제공 | 기본 Allow 정책만으로 부족해, Allow보다 우선하는 `Deny`·정책 우선순위 `Tier`가 필요한지 확인 |
+| 정책 처리 | `iptables` 또는 eBPF 데이터플레인으로 정책 적용 | Amazon VPC CNI에서 Kubernetes `NetworkPolicy`는 이미 eBPF로 적용하므로, eBPF 자체는 선택 기준이 아님. Calico의 정책 방식·관측 기능이 추가로 필요한지 확인 |
+| 구성 방식 | Calico가 Pod IP·통신·정책을 모두 맡거나, Amazon VPC CNI가 IP를 맡고 Calico는 정책만 적용 가능 | VPC IP 연동을 유지하면서 Calico 정책 기능만 사용할 수도 있음 |
+
+Calico를 주 CNI로 사용하려면 자체 Pod IP 대역과 Node 간 전달 방식을 선택해야 한다. 따라서 V3에 VPC IP가 아닌 별도 Pod 대역, Overlay 또는 BGP, Calico 확장 정책이 실제로 필요한지를 먼저 확인한다. 반면 정책 전용 구성은 VPC CNI의 Pod IP·ALB 연동을 유지하면서 Calico 정책 기능을 추가하는 방식이다.
+
+> **세부 동작 정리**
+>
+> `IPPool` IP 할당, Felix의 라우팅·정책 적용, BGP·VXLAN·IP-in-IP 전달 방식, Calico 정책과 `iptables`·eBPF 데이터플레인 동작은 [Calico](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#calico-overview)에 정리하였다.
+
+`Log` 정책은 정책 적용 전후의 통신을 확인하는 데 도움이 된다. 다만 이 관측 기능이나 확장 정책만으로 Calico를 선택하지 않고, 이후 Cilium까지 같은 기준으로 비교한 뒤 V3에 필요한 운영 범위를 판단한다.
+
