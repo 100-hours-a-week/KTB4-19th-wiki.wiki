@@ -672,21 +672,18 @@ Cilium은 Amazon VPC CNI의 `aws-node`·`ipamd`를 함께 사용하지 않는다
 
 #### 5.3.6. Cilium 운영 범위와 단계적 도입
 
-Cilium을 주 CNI로 선택해도 Worker Node의 OS·EC2 생명주기까지 직접 운영하는 것은 아니다. Managed Node Group은 계속 EKS가 Node 생성·Cluster 등록·Drain·교체 절차를 관리한다.
-
 | 담당 | 운영 범위 |
 | --- | --- |
 | AWS·EKS | VPC·Subnet·ENI·Security Group·NAT, Managed Node Group의 Node 생명주기 |
-| Platform 팀 | Cilium Agent·Operator 설치·업데이트, AWS EC2 API 권한·ENI IPAM 설정, NetworkPolicy·Cluster 공통 정책의 GitOps 변경 통제 |
-| Application 팀 | 필요한 Workload 연결과 외부 호출 예외를 Git으로 제안하고, Platform 기준에 맞춰 정책 반영 요청 |
+| Platform 팀 | Cilium 설치·업데이트, CNI 권한·IPAM, 공통 NetworkPolicy 기준 |
+| Application 팀 | 필요한 Pod 통신과 외부 호출 예외를 Git으로 제안 |
 
-`cilium-agent`는 모든 Worker Node에 DaemonSet으로 실행되고, `cilium-operator`는 Cluster 차원에서 ENI·IP 확보를 조정한다. Agent 또는 Operator의 장애가 길어지면 새 Pod의 네트워크 준비·IP 확보 또는 정책 갱신에 영향을 줄 수 있으므로, Ready 상태·재시작 횟수·ENI/IP 부족·정책 차단을 모니터링한다.
+정책은 GitOps 승인 흐름으로 반영한다.
 
-초기에는 Cilium의 모든 고급 기능을 사용하지 않는다. 다음 순서로 적용 범위를 넓힌다.
+```text
+정책 YAML 수정 → Pull Request → Platform 검토·승인 → merge → Argo CD 반영
+```
 
-1. Cilium 주 CNI와 AWS ENI IPAM을 구성하고, ALB IP Target·Karpenter CPU/GPU Node에서 Pod 생성과 통신을 검증한다.
-2. Kubernetes 표준 L3/L4 `NetworkPolicy`로 환경 경계와 API·Consumer·AI API·RabbitMQ의 필수 통신만 허용한다.
-3. Cluster 범위 기본 차단·공통 허용 정책을 적용하고, 정책 변경은 GitOps 승인 흐름으로 관리한다.
-4. AI API → `api.runpod.ai:443` `toFQDNs` 정책을 별도로 검증한다.
+초기에는 Pod IP 할당과 ALB·Karpenter 연동을 확인한 뒤, 내부 L3/L4 Allow 정책, Cluster 공통 Deny 정책, RunPod 도메인 Egress 예외 순서로 적용한다.
 
 
