@@ -196,7 +196,7 @@ Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scalin
 | Node 확장 | ASG의 Node 수 변경 기반 제공 | Pod 부족을 감지할 Cluster Autoscaler·Karpenter 등 확장 방식 선택 |
 | Pod 배치 | Node Group에 Label·Taint 설정 지원 | API·SSE·Worker·배치의 Node Group 분리와 배치 기준 |
 | Node 실행 환경 | 표준 EKS Optimized AMI의 릴리스·등록 절차 제공 | 표준·Custom AMI 선택, Launch Template 추가 설정 |
-| Pod 네트워크 | Amazon VPC CNI Add-on의 설치·버전 관리 수단 제공 | 다음 단계에서 CNI·NetworkPolicy 구현 방식과 설정 선택 |
+| Pod 네트워크 | CNI·Add-on이 동작할 EKS 호환 실행 기반 제공 | 다음 단계에서 CNI·NetworkPolicy 구현 방식·설치·업데이트 기준 선택 |
 
 Managed Node Group은 Pod 수나 CPU 사용량을 보고 Node를 자동 확장하는 기능은 아니다. Pod가 Node 부족으로 Pending 상태가 되는 상황에 대응하려면 별도의 Node Auto Scaling 방식을 함께 선택해야 한다.
 
@@ -442,7 +442,7 @@ V3는 Self-managed처럼 Worker Node 전체를 직접 운영하지 않고, Auto 
 | 기본 Worker Node 생명주기 | Managed Node Group의 ASG 생성, Node 등록, Rolling Update·Drain·교체 절차 | 인스턴스 유형, Node Group 구성, 최소·최대 용량, 업데이트 시작 시점 |
 | Node 자동 확장 | EC2 생성 기반 제공 | 직접 설치한 Karpenter와 NodePool·EC2NodeClass 정책 |
 | Node 내부·장애 분석 | EKS Optimized AMI 릴리스 제공 | Node 접근·진단·관측, 필요 시 Launch Template 확장 |
-| Data Plane Add-on | EKS Add-on의 설치·버전 호환 관리 수단 제공 | VPC CNI·CoreDNS·Load Balancer Controller·Pod IAM의 설정·업데이트·장애 대응 |
+| Data Plane Add-on | EKS Add-on 관리 경로·호환 정보 제공 | CNI·NetworkPolicy 구현 방식, CoreDNS·Load Balancer Controller·Pod IAM의 설정·업데이트·장애 대응 |
 | 단기 실행 작업 | Fargate 실행 환경 | Fargate 적용 대상과 비용 판단 |
 
 Self-managed는 Node 등록·AMI 교체·업데이트·Drain 절차까지 팀이 직접 운영해야 하므로 현재 V3에 필요한 범위를 넘는다. 반대로 Auto Mode는 Node 내부, 확장 Controller, 핵심 Add-on 실행 기반까지 AWS 방식으로 고정하므로 향후 GPU·네트워크·보안·관측 요구를 유연하게 반영하기 어렵다.
@@ -452,6 +452,12 @@ Self-managed는 Node 등록·AMI 교체·업데이트·Drain 절차까지 팀이
 <a name="cni-network-policy-requirements"></a>
 
 ## 5. CNI·NetworkPolicy
+
+### V3의 선택
+
+V3의 주 CNI는 **Cilium + AWS ENI IPAM**으로 운영한다.
+
+Pod는 AWS ENI에서 받은 VPC Private IP를 사용하고, ALB는 API·SSE Pod를 IP Target으로 등록한다. Platform 팀은 Cilium 정책으로 Cluster 공통 Deny, Workload별 Allow, AI API의 RunPod 도메인 Egress 예외를 관리한다.
 
 Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외부 대상과 통신한다. 이 통신 경계를 먼저 정해야 필요한 연결만 허용할 수 있다.
 
@@ -555,17 +561,24 @@ CNI는 Pod 생성 시 Pod IP와 네트워크 경로를 구성하는 Kubernetes �
 
 #### 5.3.1. V3에서 고려할 점
 
-V3는 AWS EKS·VPC 안에서 Application Pod를 운영한다. On-premise·Multi-cloud로 동일한 Pod 네트워크를 옮겨야 한다는 요구는 현재 없다. 따라서 CNI 후보를 비교할 때는 기능 수보다, 이미 정한 통신 경계를 어떤 방식으로 구현하는지가 중요하다.
+V3는 AWS EKS·VPC 안에서 Application Pod를 운영한다. On-premise·Multi-cloud로 동일한 Pod 네트워크를 옮겨야 한다는 요구는 현재 없다. 따라서 CNI 후보를 비교할 때는 기능 수보다, 이미 정한 통신 경계와 외부 호출 기준을 어떤 방식으로 적용할 수 있는지가 중요하다.
 
-| 고려할 점 | V3의 현재 조건 |
-| --- | --- |
-| ALB 연결 | 외부 요청은 ALB를 거쳐 API·SSE Workload에만 전달. Pod IP Target 또는 Instance Target은 Ingress 설계에서 별도로 결정 |
-| 통신 정책 수준 | API·Consumer·AI API·RabbitMQ 사이의 Label·Namespace·TCP/UDP 포트 기준 L3/L4 통제가 필요. API 경로별 공개 분리나 외부 SaaS 도메인 Allowlist 요구가 없어 HTTP 경로·도메인 정책은 현재 제외 |
-| Node 추가 | Karpenter가 CPU·GPU Node를 동적으로 추가해도 Pod IP 할당과 NetworkPolicy 적용 기준이 새 Node에 동일하게 준비되어야 함 |
-| Cluster 밖 Egress | MySQL·Redis·Qdrant·S3·RunPod은 Cluster 밖에 있으므로, 필요한 Workload만 접근하도록 NetworkPolicy와 VPC Route·Security Group·NAT·IAM을 함께 적용 |
-| 운영·장애 분석 | Chat 응답 지연·SSE 미전달·Consumer 실패 시 정책 차단, DNS·Route·Security Group·NAT 문제를 구분할 기본 로그·진단 경로가 필요. 고급 Flow 관측은 필수 조건으로 두지 않음 |
+Backend·AI 팀은 운영 Cluster에 직접 접속해 정책을 수정하지 않는다. 각 Workload에 필요한 연결을 Git으로 제안하면, Platform 팀이 공통 경계와 함께 검토·승인해 반영한다. 이때 모든 팀에 공통인 기준과 Application별 예외를 분리한다.
 
-V3는 EKS Auto Mode처럼 CNI 구현 방식까지 AWS에 고정하지 않는다. Platform 팀이 CNI Add-on과 NetworkPolicy를 운영한다. 기본 차단 후 필요한 경로만 Allow하고, 차단 시도와 정책 변경 이력은 남긴다. 다만 자체 Pod IPPool·Overlay, Allow보다 우선하는 명시적 `Deny`·`Tier` 정책은 현재 필수 요구로 정하지 않았으며, AWS VPC·ALB·Security Group·IAM 기반을 유지하면서 위 조건을 가장 단순하게 충족하는 방식을 비교한다.
+| 정책 범위 | V3 정책 | 필요한 이유 | 관리 방식 |
+| --- | --- | --- | --- |
+| 환경 경계 | `dev`·`staging`·`prod` Namespace 사이 Pod 통신 기본 차단 | 검증 환경의 호출·설정이 운영 환경으로 섞이는 것을 방지 | Platform 공통 정책 |
+| 내부 Workload | API·Consumer·AI API·RabbitMQ 사이에 필요한 Label·Namespace·TCP/UDP 포트 통신만 Allow | 오배포 또는 Pod 침해 시 다른 Workload·데이터 계층으로 영향이 확산되는 범위를 줄임 | Application 요구를 Platform 팀이 검토·반영 |
+| 공통 외부 Egress | Application Pod의 일반 Internet Egress 기본 차단 | 의도하지 않은 외부 의존성, 자격 증명·데이터 유출 경로, 임의 API 호출을 줄임 | Platform 공통 정책 |
+| AI 외부 호출 예외 | AI API만 `api.runpod.ai:443`으로 생성형 모델 요청 허용 | RunPod 호출은 AI API에 필요하지만, `resident-api`·Consumer 등 다른 Workload에는 해당 권한이 필요하지 않음 | AI 요구를 Platform 팀이 승인·반영 |
+| AWS 데이터 계층 | MySQL·Redis·Qdrant·S3 접근을 역할별로 제한 | NetworkPolicy만으로는 충분하지 않으므로 Security Group·NAT·IAM을 함께 적용 | Platform·Application 책임 분리 |
+| Node 확장 | Karpenter가 CPU·GPU Node를 추가해도 같은 Pod IP·정책 기준을 자동 적용 | Node가 늘어날 때 예외 경로나 무정책 Pod가 생기지 않도록 함 | CNI·NodePool 공통 설정 |
+
+표의 내부 Workload 통신은 Kubernetes 표준 L3/L4 `NetworkPolicy`로 표현할 수 있다.
+
+후보 간 핵심 차이는 Platform 공통 차단 정책을 적용할 수 있는지, AI API만 `api.runpod.ai:443`으로 나가도록 도메인 기준 Egress 예외를 둘 수 있는지다.
+
+Security Group·Route Table·NAT·IAM은 VPC와 AWS 리소스 경계를 계속 통제한다. CNI는 이 구조를 바꾸는 것이 아니라, Cluster 안 Pod 통신과 Workload별 Egress 정책을 어떤 방식으로 적용할지 결정한다.
 
 #### 5.3.2. Amazon VPC CNI
 
@@ -585,40 +598,95 @@ Amazon VPC CNI는 EKS의 기본 CNI다. Pod에 별도 Overlay 대역을 만들�
 >
 > `aws-node`·`ipamd`가 ENI Secondary IP·Prefix IP를 확보하는 과정, Prefix delegation, 다른 Node의 Pod IP까지 VPC가 라우팅하는 세부 구조는 [Amazon VPC CNI](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#amazon-vpc-cni)에 정리하였다.
 
-##### V3 통신 정책에 적용하는 범위
+Amazon VPC CNI는 VPC Private IP·ALB IP Target·Karpenter 연동을 가장 단순하게 유지한다. EKS NetworkPolicy 기능을 활성화하면 표준 Kubernetes `NetworkPolicy`로 Label·Namespace·TCP/UDP 포트 기준의 내부 L3/L4 통신을 제한할 수 있다.
 
-Amazon VPC CNI는 Calico처럼 자체 `IPPool`에서 Pod IP를 나누거나 BGP·VXLAN·IP-in-IP 전달 방식을 선택하지 않는다. 명시적 `Deny`·`Log`·`Tier` 같은 Calico 확장 정책도 제공하지 않는다.
-
-현재 V3에는 Kubernetes 표준 L3/L4 Allow 정책으로 충분하다. API·Consumer·AI API·RabbitMQ 사이에 필요한 Label·Namespace·TCP/UDP 포트만 허용하고, 나머지 경로는 기본 차단한다.
-
-##### 차단·경로 문제 확인
-
-| 확인하려는 문제 | 확인 경로 |
-| --- | --- |
-| Pod 통신이 NetworkPolicy에 막혔는가 | EKS VPC CNI 정책 로그를 활성화해 `DENY` 기록 확인 |
-| 누가 정책을 바꿨는가 | EKS Control Plane 감사 로그 확인 |
-| ALB가 API·SSE Pod에 전달하지 못하는가 | ALB Target 상태·헬스 체크 확인 |
-| VPC 네트워크 경로가 막혔는가 | VPC Flow Logs, Security Group, Route Table, NAT 설정 확인 |
-
-`iptables`는 `kube-proxy`의 Service 전달이나 VPC CNI의 SNAT 처리에도 사용될 수 있다. 반면 Kubernetes `NetworkPolicy`는 EKS의 `aws-network-policy-agent`가 eBPF로 적용한다.
+다만 정책 기준은 IP·CIDR·포트다. `api.runpod.ai`처럼 IP가 바뀔 수 있는 외부 도메인만 AI API에 허용하는 정책은 기본 기능으로 표현하기 어렵다. 이를 적용하려면 고정 IP 관리, Egress Proxy, Firewall 같은 별도 구성이 필요하다.
 
 #### 5.3.3. Calico
 
-Calico는 VPC ENI가 아니라 자체 `IPPool`에서 Pod IP를 나누고, Node 간 Pod 통신 경로와 정책 데이터플레인을 직접 구성할 수 있는 CNI다. `calico-node`의 Felix가 각 Node에 라우팅과 정책 규칙을 적용한다.
+Calico는 자체 `IPPool`과 BGP·VXLAN·IP-in-IP 전달 방식을 사용하는 주 CNI로 구성할 수 있다. 그러나 V3는 VPC Private IP와 ALB IP Target 구조를 유지하려 하므로, 현실적인 비교 대상은 Amazon VPC CNI가 Pod IP를 맡고 Calico가 정책만 적용하는 구성이다.
 
 | 구분 | Calico의 특징 | V3에서 확인할 점 |
 | --- | --- | --- |
-| Pod IP | Calico `IPPool`에서 Pod IP를 Node별 Block으로 나누고 Pod에 할당 | VPC Private IP가 아닌 별도 Pod 대역을 운영할지 판단 필요 |
-| Node 간 통신 | BGP 직접 라우팅·VXLAN·IP-in-IP 중 선택 | Pod IP Target을 유지하려면 ALB에서 Calico Pod IP까지의 라우팅·Controller 지원을 검증. Node IP·NodePort를 Target으로 하는 Instance Target도 후보 |
-| 정책 | Kubernetes `NetworkPolicy` 외에 Calico `NetworkPolicy`·`GlobalNetworkPolicy` 제공 | 기본 Allow 정책만으로 부족해, Allow보다 우선하는 `Deny`·정책 우선순위 `Tier`가 필요한지 확인 |
-| 정책 처리 | `iptables` 또는 eBPF 데이터플레인으로 정책 적용 | Amazon VPC CNI에서 Kubernetes `NetworkPolicy`는 이미 eBPF로 적용하므로, eBPF 자체는 선택 기준이 아님. Calico의 정책 방식·관측 기능이 추가로 필요한지 확인 |
-| 구성 방식 | Calico가 Pod IP·통신·정책을 모두 맡거나, Amazon VPC CNI가 IP를 맡고 Calico는 정책만 적용 가능 | VPC IP 연동을 유지하면서 Calico 정책 기능만 사용할 수도 있음 |
+| Pod IP·ALB | 정책 전용 구성에서는 Amazon VPC CNI의 VPC Private IP·ALB IP Target을 그대로 사용 | 기존 AWS 네트워크 구조를 유지 |
+| 공통 정책 | `GlobalNetworkPolicy`, 명시적 `Deny`, `Tier`·`order` 제공 | Platform 팀이 환경 경계·기본 차단 정책을 우선순위로 관리 가능 |
+| 내부 통신 | Kubernetes `NetworkPolicy`와 Calico 정책으로 Label·Namespace·TCP/UDP 포트 통제 | V3의 API·Consumer·AI API·RabbitMQ 내부 경계 표현 가능 |
+| 외부 Egress | Calico Open Source 정책은 IP·CIDR 중심 | RunPod처럼 IP가 고정되지 않은 외부 도메인은 정책만으로 제한하기 어려움 |
+| 운영 방식 | Amazon VPC CNI와 Calico 정책 엔진을 함께 운영 | EKS VPC CNI NetworkPolicy 기능과 Calico 정책 엔진을 중복 활성화하지 않도록 구성 선택 필요 |
 
-Calico를 주 CNI로 사용하려면 자체 Pod IP 대역과 Node 간 전달 방식을 선택해야 한다. 따라서 V3에 VPC IP가 아닌 별도 Pod 대역, Overlay 또는 BGP, Calico 확장 정책이 실제로 필요한지를 먼저 확인한다. 반면 정책 전용 구성은 VPC CNI의 Pod IP·ALB 연동을 유지하면서 Calico 정책 기능을 추가하는 방식이다.
+Calico 정책 전용 구성은 Platform 공통 차단 정책에는 적합하다. 하지만 Calico Open Source만으로는 AI API의 `api.runpod.ai` 호출을 도메인 기준으로 제한할 수 없다. 이를 위해서는 외부 Firewall·Egress Proxy·고정 IP 관리 또는 Calico Enterprise·Cloud 기능을 별도로 검토해야 한다.
 
 > **세부 동작 정리**
 >
 > `IPPool` IP 할당, Felix의 라우팅·정책 적용, BGP·VXLAN·IP-in-IP 전달 방식, Calico 정책과 `iptables`·eBPF 데이터플레인 동작은 [Calico](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#calico-overview)에 정리하였다.
 
-`Log` 정책은 정책 적용 전후의 통신을 확인하는 데 도움이 된다. 다만 이 관측 기능이나 확장 정책만으로 Calico를 선택하지 않고, 이후 Cilium까지 같은 기준으로 비교한 뒤 V3에 필요한 운영 범위를 판단한다.
+#### 5.3.4. Cilium
+
+Cilium은 eBPF를 중심으로 Pod 네트워크·정책·Service 처리를 구성할 수 있는 CNI다. Pod IP는 AWS ENI에서 가져와 VPC Private IP를 사용할 수도 있고, Cilium 자체 Pod CIDR에서 할당할 수도 있다. V3에서는 AWS VPC·ALB IP Target 구조를 유지하기 위해 **Cilium 주 CNI + AWS ENI IPAM** 구성을 후보로 본다.
+
+| 구분 | Cilium의 특징 | V3에서 확인할 점 |
+| --- | --- | --- |
+| Pod IP | AWS ENI IPAM을 쓰면 VPC Private IP를 할당. Cluster Pool IPAM을 쓰면 Cilium 자체 Pod CIDR에서 할당 | AWS VPC·ALB IP Target 구조를 유지하려면 AWS ENI IPAM이 자연스러움. 자체 Pod CIDR을 쓸 이유가 있는지 확인 필요 |
+| Node 간 통신 | AWS ENI IPAM은 VPC 라우팅 사용. Cluster Pool은 Native Routing 또는 VXLAN·Geneve Overlay 선택 | 자체 Pod CIDR을 쓰면 VPC Route·BGP 또는 Overlay 전달 방식까지 함께 설계해야 함 |
+| 정책 | Kubernetes `NetworkPolicy`와 Cilium 전용 정책을 함께 적용 | 현재 필요한 Label·Namespace·TCP/UDP L3/L4 통제 가능. `ingressDeny`·`egressDeny` 같은 명시적 L3/L4 차단도 사용 가능 |
+| 공통 정책 | `CiliumClusterwideNetworkPolicy`, 명시적 `Deny` 정책 지원 | Platform 팀이 환경 경계·일반 Internet Egress 기본 차단을 Cluster 공통 기준으로 적용 가능 |
+| 외부 Egress | `toFQDNs` 도메인 기반 Egress 정책 지원 | AI API만 `api.runpod.ai:443`의 DNS 응답 IP로 통신하도록 제한 가능 |
+| 데이터플레인·관측 | eBPF가 Pod 정책을 적용하고, 선택적으로 Service Endpoint 선택까지 처리. Hubble로 Pod 간 허용·차단 흐름을 수집 가능 | Service 처리 대체와 Hubble은 선택 기능이며, 초기 도입의 필수 범위로 두지 않음 |
+
+AWS ENI IPAM을 선택하면 Cilium도 Amazon VPC CNI처럼 Pod에 VPC Private IP를 사용한다. 따라서 다른 Node의 Pod에 VPC 경로로 전달할 수 있고, ALB가 Pod IP를 Target으로 등록하는 구성도 유지할 수 있다. 다만 이 경우에도 Amazon VPC CNI와 Cilium을 함께 주 CNI로 사용하는 것이 아니라, **Cilium이 Pod IP 할당과 eBPF 데이터플레인을 함께 담당하는 주 CNI**가 된다.
+
+반대로 Cluster Pool IPAM을 선택하면 Pod IP가 VPC와 별도 대역이 된다. 이때는 Underlay가 Pod CIDR 경로를 알도록 Native Routing을 구성하거나, VXLAN·Geneve로 Pod 패킷을 Node IP 사이 UDP 터널에 담아 전달해야 한다. Karpenter가 새 CPU·GPU Node를 만들 때도 `cilium-agent`가 새 Node에 Pod IP·정책·전달 경로를 준비한다.
+
+`toFQDNs` 정책은 Pod가 CoreDNS를 통해 조회한 도메인 응답 IP를 바탕으로 적용된다. 따라서 AI API는 DNS 질의와 `api.runpod.ai:443`만 허용하고, 다른 Application Workload는 RunPod을 포함한 일반 Internet Egress를 허용하지 않는 방식으로 구성할 수 있다. HTTP Method·Path 같은 L7 정책과 `kube-proxy` 대체는 현재 요구사항이 아니므로 초기 범위에서 제외한다.
+
+> **세부 동작 정리**
+>
+> AWS ENI·Cluster Pool IPAM의 Pod IP 할당, Native Routing·VXLAN·Geneve 전달 방식은 [Cilium 기본 구성·Pod IP 할당](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cilium-basics)과 [Cilium Node 간 Pod 통신](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cilium-routing)에 정리하였다.
+>
+> Cilium 전용 정책, Envoy·DNS Proxy, eBPF 프로그램·BPF 맵이 패킷을 처리하는 흐름은 [Cilium NetworkPolicy](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cilium-network-policy)와 [Cilium eBPF 데이터플레인](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cilium-ebpf-dataplane)에 정리하였다.
+
+#### 5.3.5. 후보 비교와 선택 근거
+
+V3의 CNI 선택에서는 다음 두 가지를 함께 비교한다.
+
+- **Pod IP·전달 경로**: VPC Private IP·VPC 라우팅을 유지할지, 별도 Pod CIDR과 Route·Overlay를 운영할지
+- **정책 기능**: Platform 공통 차단과 AI API의 RunPod 도메인 Egress 예외를 표현할 수 있는지
+
+V3는 기존 AWS VPC 안에서 EKS를 운영하며, ALB·Security Group·NAT·S3와 Cluster 밖 MySQL·Redis·Qdrant에 연결한다. On-premise 또는 Multi-cloud로 Pod 네트워크를 이전해야 하는 요구는 현재 없다.
+
+따라서 Pod도 VPC Private IP를 사용한다. ALB는 API·SSE Pod를 IP Target으로 등록하고, Node 간 Pod 통신은 VPC 라우팅을 사용한다. 별도 Pod CIDR의 Route·Overlay를 추가로 운영하지 않는 방향을 기준으로 후보를 비교한다.
+
+| 후보 구성 | Pod IP·Node 간 전달 | Platform 공통 정책 | AI API → RunPod 예외 |
+| --- | --- | --- | --- |
+| Amazon VPC CNI + EKS NetworkPolicy | VPC Private IP·VPC 라우팅 | Kubernetes 표준 정책 범위 | 기본 제공 안 함 |
+| Amazon VPC CNI + Calico 정책 전용 | VPC Private IP·VPC 라우팅 | `GlobalNetworkPolicy`·`Deny`·`Tier` 가능 | Calico Open Source는 지원 안 함 |
+| Cilium 주 CNI + AWS ENI IPAM | VPC Private IP·VPC 라우팅 | Cluster 범위 정책·명시적 `Deny` 가능 | `toFQDNs`로 가능 |
+
+**별도 Pod CIDR 주 CNI를 선택하지 않은 이유**
+
+Calico `IPPool` 또는 Cilium Cluster Pool IPAM을 주 CNI로 사용하면 Pod가 VPC와 별도 CIDR을 사용한다. 이 경우 ALB·VPC가 Pod IP에 도달하도록 Route·BGP 또는 Overlay 전달 방식을 추가로 운영해야 한다. V3는 AWS VPC Private IP·ALB IP Target 구조를 유지하므로, 이 추가 구성이 필요한 상황으로 보지 않는다.
+
+Cilium은 Amazon VPC CNI의 `aws-node`·`ipamd`를 함께 사용하지 않는다. Cilium이 AWS ENI에서 VPC Private IP를 확보·Pod에 할당하고, Platform 공통 Deny·Workload별 Allow·AI API의 RunPod 도메인 Egress 예외를 같은 정책 체계에서 관리한다.
+
+이 선택은 eBPF 자체의 성능을 이유로 한 것이 아니다. API·Consumer·AI API·RabbitMQ의 내부 통신 경계, 일반 Internet Egress 기본 차단, AI API만의 RunPod 예외를 Workload Label 기준으로 함께 통제하기 위한 선택이다.
+
+#### 5.3.6. Cilium 운영 범위와 단계적 도입
+
+Cilium을 주 CNI로 선택해도 Worker Node의 OS·EC2 생명주기까지 직접 운영하는 것은 아니다. Managed Node Group은 계속 EKS가 Node 생성·Cluster 등록·Drain·교체 절차를 관리한다.
+
+| 담당 | 운영 범위 |
+| --- | --- |
+| AWS·EKS | VPC·Subnet·ENI·Security Group·NAT, Managed Node Group의 Node 생명주기 |
+| Platform 팀 | Cilium Agent·Operator 설치·업데이트, AWS EC2 API 권한·ENI IPAM 설정, NetworkPolicy·Cluster 공통 정책의 GitOps 변경 통제 |
+| Application 팀 | 필요한 Workload 연결과 외부 호출 예외를 Git으로 제안하고, Platform 기준에 맞춰 정책 반영 요청 |
+
+`cilium-agent`는 모든 Worker Node에 DaemonSet으로 실행되고, `cilium-operator`는 Cluster 차원에서 ENI·IP 확보를 조정한다. Agent 또는 Operator의 장애가 길어지면 새 Pod의 네트워크 준비·IP 확보 또는 정책 갱신에 영향을 줄 수 있으므로, Ready 상태·재시작 횟수·ENI/IP 부족·정책 차단을 모니터링한다.
+
+초기에는 Cilium의 모든 고급 기능을 사용하지 않는다. 다음 순서로 적용 범위를 넓힌다.
+
+1. Cilium 주 CNI와 AWS ENI IPAM을 구성하고, ALB IP Target·Karpenter CPU/GPU Node에서 Pod 생성과 통신을 검증한다.
+2. Kubernetes 표준 L3/L4 `NetworkPolicy`로 환경 경계와 API·Consumer·AI API·RabbitMQ의 필수 통신만 허용한다.
+3. Cluster 범위 기본 차단·공통 허용 정책을 적용하고, 정책 변경은 GitOps 승인 흐름으로 관리한다.
+4. AI API → `api.runpod.ai:443` `toFQDNs` 정책을 별도로 검증한다.
+
 
