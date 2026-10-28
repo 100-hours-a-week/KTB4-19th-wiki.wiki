@@ -23,6 +23,7 @@
 15. [Cilium 기본 구성·Pod IP 할당](#cilium-basics)
 16. [Cilium Node 간 Pod 통신](#cilium-routing)
 17. [Cilium NetworkPolicy](#cilium-network-policy)
+18. [Cilium eBPF 데이터플레인](#cilium-ebpf-dataplane)
 
 ---
 
@@ -1400,22 +1401,70 @@ api.example.com의 응답 IP로만 Egress 허용
 
 이 방식에서는 Pod의 CoreDNS TCP/UDP `53` 질의도 정책으로 허용해야 한다. Cilium은 DNS Proxy가 본 응답 IP를 TTL 동안 캐시하고, `matchName` 또는 와일드카드 `matchPattern`에 맞는 도메인의 IP만 Egress 대상으로 허용한다.
 
-### 정책이 Node에서 적용되는 흐름
+<a name="cilium-ebpf-dataplane"></a>
+
+## 18. Cilium eBPF 데이터플레인
+
+앞에서 본 `NetworkPolicy`, `CiliumNetworkPolicy`는 어떤 통신을 허용·차단할지 선언하는 객체다. Cilium은 이를 각 Worker Node의 eBPF 데이터플레인에 반영해, 실제 Pod 패킷이 Node를 지날 때 정책을 확인한다.
 
 ```text
-Kubernetes NetworkPolicy / Cilium 정책 YAML
-  ↓
+정책 YAML·Pod·Service 상태
+        ↓
 Kubernetes API Server
-  ↓
+        ↓
 각 Node의 cilium-agent
-  ├─ L3/L4 정책 → eBPF 프로그램·BPF 맵 갱신
-  └─ L7 정책 → Node 로컬 Envoy와 eBPF 경로 구성
-  ↓
-Pod 패킷 도착
-  ├─ L3/L4 조건 확인
-  └─ 필요 시 HTTP·DNS 내용 추가 확인
+        ↓
+eBPF 프로그램·BPF 맵을 Node 커널에 준비
+        ↓
+Pod 패킷이 veth를 지날 때 정책·Service·전달 경로 확인
 ```
 
-따라서 Cilium 정책은 단순한 IP·포트 통제를 넘을 수 있지만, L7·DNS/FQDN 정책을 사용하면 Envoy·DNS Proxy와 그에 따른 정책·장애 분석 범위도 함께 추가된다.
+### eBPF 프로그램과 BPF 맵
+
+| 구성 | 역할 |
+| --- | --- |
+| eBPF 프로그램 | Pod veth·Node 인터페이스처럼 패킷 경로에 연결되어, 패킷이 지날 때 실행되는 커널 코드 |
+| BPF 맵 | Pod Endpoint, Security Identity, 정책, Service Endpoint 등 프로그램이 조회할 상태 저장소 |
+| `cilium-agent` | Pod·정책·Service 상태 변경을 보고 eBPF 프로그램과 BPF 맵을 갱신하는 Node별 Agent |
+
+예를 들어 Node A에서 `resident-api` Pod가 RabbitMQ에 연결하면, eBPF 프로그램은 출발 veth와 패킷 헤더를 기준으로 통신을 확인한다.
+
+```text
+resident-api Pod eth0
+        ↓
+Node A의 lxc... veth
+        ↓
+eBPF 프로그램
+  ├─ 이 veth는 resident-api Pod인가?
+  ├─ 목적지는 RabbitMQ TCP 5672인가?
+  └─ resident-api의 Egress 정책이 허용하는가?
+        ↓ Allow
+전달 방식에 따른 다음 경로 선택
+```
+
+다른 Node의 RabbitMQ Pod에 도착하면 Node B에서도 목적 Pod의 Ingress 정책을 다시 확인한다.
+
+```text
+Node B 도착
+        ↓
+eBPF 프로그램
+  └─ RabbitMQ의 Ingress 정책이 resident-api TCP 5672을 허용하는가?
+        ↓ Allow
+Node B의 lxc... veth → RabbitMQ Pod eth0
+```
+
+### eBPF와 Linux 라우팅은 역할이 다르다
+
+eBPF가 모든 Linux 라우팅 테이블을 없애는 것은 아니다. eBPF는 출발 Pod 식별, 정책 확인, Service 처리와 빠른 전달 분기를 맡을 수 있고, 실제로 다른 Node에 도달하려면 구성한 네트워크 경로가 계속 필요하다.
+
+| 목적지 | 정책 확인 뒤 전달 경로 |
+| --- | --- |
+| 같은 Node의 Pod | 목적 Pod의 `lxc...` veth와 Node Linux 라우팅 경로 |
+| AWS ENI IPAM의 다른 Node Pod | Node ENI → AWS VPC → 대상 Node ENI |
+| Cluster Pool + Native Routing | Linux 라우팅 테이블과 Underlay의 Pod CIDR 경로 |
+| Cluster Pool + VXLAN·Geneve | eBPF·터널 인터페이스가 Node IP 사이 UDP 터널 경로 선택 |
+
+따라서 eBPF는 BGP·VPC Route Table·VXLAN·Geneve와 경쟁하는 기술이 아니다. eBPF는 **패킷을 허용할지와 어느 처리 경로를 사용할지**를 빠르게 확인하고, 라우팅·터널 구성은 **허용된 패킷을 목적지 Node까지 전달**한다.
+
 
 
