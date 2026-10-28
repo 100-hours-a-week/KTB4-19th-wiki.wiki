@@ -1453,18 +1453,6 @@ eBPF 프로그램
 Node B의 lxc... veth → RabbitMQ Pod eth0
 ```
 
-### eBPF와 Linux 라우팅은 역할이 다르다
-
-eBPF가 모든 Linux 라우팅 테이블을 없애는 것은 아니다. eBPF는 출발 Pod 식별, 정책 확인, Service 처리와 빠른 전달 분기를 맡을 수 있고, 실제로 다른 Node에 도달하려면 구성한 네트워크 경로가 계속 필요하다.
-
-| 목적지 | 정책 확인 뒤 전달 경로 |
-| --- | --- |
-| 같은 Node의 Pod | 목적 Pod의 `lxc...` veth와 Node Linux 라우팅 경로 |
-| AWS ENI IPAM의 다른 Node Pod | Node ENI → AWS VPC → 대상 Node ENI |
-| Cluster Pool + Native Routing | Linux 라우팅 테이블과 Underlay의 Pod CIDR 경로 |
-| Cluster Pool + VXLAN·Geneve | eBPF·터널 인터페이스가 Node IP 사이 UDP 터널 경로 선택 |
-
-따라서 eBPF는 BGP·VPC Route Table·VXLAN·Geneve와 경쟁하는 기술이 아니다. eBPF는 **패킷을 허용할지와 어느 처리 경로를 사용할지**를 빠르게 확인하고, 라우팅·터널 구성은 **허용된 패킷을 목적지 Node까지 전달**한다.
 
 
 
