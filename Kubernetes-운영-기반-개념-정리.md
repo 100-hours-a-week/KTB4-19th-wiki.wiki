@@ -20,6 +20,9 @@
 12. [Calico Node 간 통신 방식](#calico-routing)
 13. [Calico NetworkPolicy](#calico-network-policy)
 14. [Calico 데이터플레인: iptables와 eBPF](#calico-dataplane)
+15. [Cilium 기본 구성·Pod IP 할당](#cilium-basics)
+16. [Cilium Node 간 Pod 통신](#cilium-routing)
+17. [Cilium NetworkPolicy](#cilium-network-policy)
 
 ---
 
@@ -1122,5 +1125,297 @@ ALLOW 또는 DENY
 
 eBPF는 별도의 CNI가 아니다. Calico가 Pod IP 할당과 Node 간 전달 구성을 맡은 상태에서, **정책 패킷 처리를 Node Linux에서 수행하는 데이터플레인 선택지**다.
 
+---
+
+<a name="cilium-basics"></a>
+
+## 15. Cilium 기본 구성·Pod IP 할당
+
+Cilium은 eBPF를 기반으로 Pod 네트워크·정책·관측 기능을 구성할 수 있는 CNI다. 다만 Cilium을 사용한다고 항상 별도 Pod IP 대역을 쓰는 것은 아니다. EKS에서는 AWS ENI IPAM을 사용해 VPC Private IP를 Pod에 할당할 수도 있다.
+
+### Cilium Agent·CNI plugin·Operator는 역할이 다르다
+
+| 구성요소 | 실행 위치·형태 | 역할 |
+| --- | --- | --- |
+| `cilium-agent` | 모든 Worker Node의 DaemonSet Pod | Node의 eBPF 프로그램·정책·라우팅·IPAM 상태 관리 |
+| `cilium-cni` | Node 파일시스템의 CNI 실행 파일 | Pod 생성·삭제 시 kubelet이 호출해 Pod IP·`veth`·`eth0`·라우팅 설정 |
+| Cilium Operator | Cluster에 소수 Replica로 실행되는 Deployment | Cluster 전체 IPAM·Cilium 리소스·AWS API 요청 같은 중앙 작업 처리 |
+
+### Pod 생성 시 각 구성요소는 어떻게 동작하는가?
+
+```text
+Pod 생성
+  ↓
+Container Runtime이 Pod Sandbox·Network Namespace 생성
+  ↓
+kubelet이 cilium-cni 실행
+  ↓
+IPAM이 Pod IP를 논리적으로 할당
+  ↓
+cilium-cni가 Pod eth0 ↔ Node veth·라우팅 설정
+  ↓
+cilium-agent가 eBPF 정책·Node 네트워크 규칙 적용
+```
+
+IPAM은 Pod에 사용할 IP를 **확보·관리·할당**하는 역할이다. CNI plugin은 할당된 IP를 Pod의 실제 네트워크 인터페이스에 연결한다.
+
+### Cilium은 Pod IP를 어디서 가져오는가?
+
+V3에서 비교할 Cilium IPAM 방식은 두 가지다.
+
+| IPAM 방식 | Pod IP 출처 | IP 확보·할당 주체 | VPC가 Pod IP를 직접 아는가 |
+| --- | --- | --- | --- |
+| Cluster Pool IPAM | Cilium 자체 Pod CIDR·Node별 IP Block | Operator가 Node별 Block 관리, Agent가 Node Block에서 Pod IP 할당 | 아니오 |
+| AWS ENI IPAM | AWS ENI의 Secondary IP·Prefix IP | Operator가 EC2 API에 ENI·IP·Prefix 할당·연결을 요청, Agent가 준비된 IP를 Pod에 할당 | 예 |
+
+#### Cluster Pool IPAM
+
+Cluster 전체 Pod CIDR을 먼저 정하고, Cilium이 이를 Node별 IP Block으로 나눈다. 각 Node의 `cilium-agent`는 자기 Block 안에서 Pod IP를 할당한다.
+
+```text
+Cilium Pod CIDR: 172.16.0.0/16
+  ├─ Node A Block: 172.16.0.0/24 → Node A Pod에 할당
+  └─ Node B Block: 172.16.1.0/24 → Node B Pod에 할당
+```
+
+Pod IP는 VPC ENI에 붙은 IP가 아니므로, 다른 Node·ALB·VPC가 이 Pod 대역에 도달할 수 있도록 Direct Routing 또는 Overlay 전달 방식을 별도로 구성해야 한다.
+
+#### AWS ENI IPAM
+
+AWS ENI IPAM은 Pod에 VPC Private IP를 할당한다. Node의 `cilium-agent`가 필요한 Pod IP 수를 `CiliumNode` 상태에 반영하면, Cilium Operator의 ENI IPAM Controller가 이를 보고 EC2 API에 ENI·Secondary IP·Prefix IP의 할당·연결을 요청한다. AWS에서 준비된 IP 중 하나를 각 Node의 `cilium-agent`가 Pod에 할당한다.
+
+```text
+CiliumNode 상태
+  └─ Node에 필요한 Pod IP 수 기록
+       ↓
+Cilium Operator
+  └─ AWS EC2 API에 ENI·IP·Prefix 할당·연결 요청
+       ↓
+Node의 cilium-agent
+  └─ AWS에서 준비된 VPC IP를 Pod에 할당
+       ↓
+cilium-cni
+  └─ Pod eth0·veth·라우팅에 IP 연결
+```
+
+<a name="cilium-routing"></a>
+
+## 16. Cilium Node 간 Pod 통신
+
+Pod IP를 AWS ENI에서 가져오는지, Cilium 자체 Pod CIDR에서 가져오는지에 따라 Node 간 전달 경로가 달라진다.
+
+| IPAM 방식 | Pod IP | Node 간 전달 기준 |
+| --- | --- | --- |
+| AWS ENI IPAM | VPC Private IP | ENI·VPC 라우팅 |
+| Cluster Pool IPAM | Cilium 자체 Pod CIDR | Native Routing 또는 VXLAN·Geneve Overlay |
+
+### 16.1. AWS ENI IPAM: VPC 라우팅 사용
+
+AWS ENI IPAM 모드에서 Pod는 VPC Private IP를 사용한다. 따라서 Cilium이 별도 Pod CIDR·BGP·VXLAN 터널을 구성하지 않아도, VPC 라우팅을 통해 다른 Node의 Pod IP까지 전달할 수 있다.
+
+#### 같은 Node의 Pod 통신
+
+같은 Worker Node에 있는 두 Pod는 VPC를 거치지 않는다. Node Linux의 라우팅 규칙이 목적지 Pod IP를 해당 `lxc...` veth로 연결한다. `lxc...`는 Cilium이 Node 쪽에 만든 Pod veth의 이름이다.
+
+```text
+Pod A eth0
+  ↓
+Node A의 lxc-A veth
+  ↓ Cilium eBPF 정책 확인
+Node A Linux 라우팅
+  ↓
+Node A의 lxc-B veth → Pod B eth0
+```
+
+#### 다른 Node의 Pod 통신
+
+Node A의 Pod가 Node B의 Pod에 보낼 때도 원래 Pod IP를 유지한다. Node A는 출발 Pod IP에 맞는 ENI 라우팅 테이블을 선택해 VPC로 전달하고, Node B는 목적지 Pod IP와 일치하는 veth 경로로 패킷을 보낸다.
+
+```text
+Pod A (10.0.1.25)
+  ↓
+Node A lxc-A veth
+  ↓ Cilium eBPF Egress 정책 확인
+Node A의 ENI별 Linux 라우팅 테이블
+  ↓
+Node A ENI → VPC 네트워크 → Node B ENI
+  ↓
+Node B의 목적지 Pod IP 경로
+  ↓ Cilium eBPF Ingress 정책 확인
+Node B lxc-B veth → Pod B (10.0.2.30)
+```
+
+VPC는 Pod IP가 어느 ENI에 연결되어 있는지 알기 때문에, Node 간 구간에서 VXLAN·Geneve 같은 Overlay 포장이나 Pod IP의 SNAT가 필요하지 않다. 다만 Internet처럼 VPC 밖으로 나가는 Egress의 SNAT 여부는 별도 설정과 목적지에 따라 달라진다.
+
+#### 이 방식의 특징
+
+| 항목 | AWS ENI IPAM에서의 동작 |
+| --- | --- |
+| Pod IP | VPC에서 라우팅 가능한 Private IP |
+| Node 간 전달 | Node ENI와 VPC 라우팅 사용 |
+| Node 내부 전달 | Pod IP별 `lxc...` veth 경로 사용 |
+| 정책 적용 | Pod veth를 지나는 Cilium eBPF 프로그램이 Ingress·Egress 확인 |
+| 제약 | Node당 Pod 수가 EC2 인스턴스의 ENI·IP 한도와 Subnet 여유 IP의 영향을 받음 |
+
+이 구조는 Amazon VPC CNI와 마찬가지로 VPC 주소 체계에 Pod IP를 포함시키는 방식이다. 차이는 IP 재고를 준비하는 구성요소와 Node에서 정책·Service 처리에 eBPF를 사용할 수 있다는 점이다.
+
+### 16.2. Cluster Pool IPAM: Cilium Pod CIDR 사용
+
+Cluster Pool IPAM에서는 Cilium Operator가 Cluster Pod CIDR을 Node별 Pod CIDR로 나눈다. 각 Node의 `cilium-agent`는 자기 Node에 배정된 CIDR 안에서 Pod IP를 할당한다.
+
+```text
+Cluster Pod CIDR: 172.16.0.0/16
+  ├─ Node A Pod CIDR: 172.16.0.0/24
+  │    └─ Pod A: 172.16.0.10
+  └─ Node B Pod CIDR: 172.16.1.0/24
+       └─ Pod B: 172.16.1.20
+```
+
+`172.16.x.x`는 VPC ENI에 붙은 주소가 아니다. 따라서 Node A가 `172.16.1.20`으로 보낼 때, VPC가 목적지 Pod IP를 보고 Node B까지 자동으로 전달해 줄 수 없다. Cilium은 아래 둘 중 하나의 전달 방식을 구성해야 한다.
+
+| 전달 방식 | 핵심 생각 | 네트워크가 알아야 할 것 |
+| --- | --- | --- |
+| Native Routing | Pod IP를 감싸지 않고 원래 IP 그대로 전달 | Underlay 네트워크가 Pod CIDR의 경로를 알아야 함 |
+| VXLAN·Geneve Overlay | Pod 패킷을 Node IP 사이의 UDP 패킷으로 감싸 전달 | Node끼리 UDP 통신만 가능하면 됨 |
+
+#### Native Routing
+
+Native Routing은 Pod A의 원래 IP를 바꾸거나 터널로 감싸지 않고, Linux 라우팅을 통해 Node B로 전달하는 방식이다.
+
+```text
+Pod A (172.16.0.10)
+  ↓
+Node A Linux 라우팅
+  └─ 172.16.1.0/24 → Node B 또는 Pod CIDR 경로를 아는 Router
+       ↓
+Underlay 네트워크
+       ↓
+Node B Linux 라우팅 → Pod B (172.16.1.20)
+```
+
+이를 위해서는 Node 또는 중간 Router가 `172.16.1.0/24`가 Node B에 있다는 경로를 알아야 한다. BGP는 이 Pod CIDR 경로를 Node·Router에 전파하는 방법 중 하나다. VPC Route Table처럼 Pod CIDR의 다음 홉을 아는 네트워크 경로를 별도로 구성해도 Native Routing은 가능하다.
+
+#### VXLAN·Geneve Overlay
+
+Overlay는 VPC가 Cilium Pod CIDR을 몰라도 되게 만드는 방식이다. `cilium-agent`는 다른 Node와 그 Node에 배정된 Pod CIDR 정보를 바탕으로 터널 목적지를 구성한다.
+
+```text
+안쪽 패킷
+Pod A 172.16.0.10 → Pod B 172.16.1.20
+
+바깥 패킷
+Node A IP → Node B IP
+```
+
+```text
+Pod A
+  ↓
+Node A의 Cilium 터널 인터페이스
+  └─ 안쪽 Pod 패킷을 UDP로 감쌈
+       ↓
+Node A IP → VPC 네트워크 → Node B IP
+       ↓
+Node B 터널 인터페이스가 포장을 해제
+       ↓
+Pod B
+```
+
+| Overlay 프로토콜 | UDP 포트 | 특징 |
+| --- | --- | --- |
+| VXLAN | `8472` | Cilium의 기본 터널 프로토콜. Node 간 UDP 연결만 있으면 구성 가능 |
+| Geneve | `6081` | 패킷에 확장 메타데이터를 넣을 수 있는 Overlay 프로토콜 |
+
+두 방식 모두 VPC는 바깥 Node IP 간 패킷만 전달한다. Pod IP는 터널 안에 유지되며, 목적지 Node에서 포장을 벗긴 뒤 원래 Pod IP 기준으로 Linux 라우팅·Cilium eBPF 정책 처리가 이어진다.
+
+Overlay는 Underlay 네트워크에 Pod CIDR 경로를 추가하지 않아도 되는 대신, UDP·터널 헤더가 추가돼 MTU와 패킷 처리 부담이 생긴다. Native Routing은 이 포장 비용이 없지만, Pod CIDR 경로를 Underlay에 구성해야 한다.
+
+<a name="cilium-network-policy"></a>
+
+## 17. Cilium NetworkPolicy
+
+Cilium은 Kubernetes `NetworkPolicy`와 Cilium 전용 정책 CRD를 모두 읽어 각 Node의 eBPF 데이터플레인에 반영한다. Kubernetes 표준 정책이 Pod Label·Namespace·IP·TCP/UDP 포트 중심의 L3/L4 통제를 제공한다면, Cilium 전용 정책은 HTTP·DNS·FQDN까지 범위를 넓힌다.
+
+### 정책 객체의 적용 범위
+
+| 정책 객체 | 적용 범위 | 주요 표현 범위 |
+| --- | --- | --- |
+| Kubernetes `NetworkPolicy` | 하나의 Namespace | Pod Label·Namespace·IP CIDR·TCP/UDP/SCTP 포트 기반 L3/L4 Allow |
+| `CiliumNetworkPolicy` | 하나의 Namespace | Pod Identity·CIDR·Entity·TCP/UDP + HTTP·DNS·FQDN 정책 |
+| `CiliumClusterwideNetworkPolicy` | Namespace에 속하지 않는 Cluster 범위 | 여러 Namespace Pod 공통 정책, 필요하면 Node Selector를 통한 Node 정책 |
+
+`CiliumNetworkPolicy`는 Namespace 안에서 `endpointSelector`로 정책 대상 Pod를 고른다. 예를 들어 `app=resident-api` Label을 가진 Pod의 Egress만 선택하고, `app=rabbitmq` Pod의 TCP `5672` 포트로의 연결만 허용할 수 있다.
+
+```text
+resident-api Pod
+  ↓ Egress
+RabbitMQ Pod, TCP 5672
+  ↓
+Cilium eBPF가 허용 여부 확인
+```
+
+Pod IP가 재시작·확장으로 바뀌어도, Cilium은 Pod Label 조합에 대응하는 Security Identity를 기준으로 정책을 적용한다. 따라서 정책 작성 시 고정 Pod IP 대신 Label을 기준으로 대상을 표현할 수 있다.
+
+### L3/L4 정책과 Deny 정책
+
+L3/L4 정책은 출발·도착 Endpoint, IP CIDR, TCP/UDP 포트를 기준으로 통신을 허용하거나 차단한다.
+
+| 항목 | 예시 |
+| --- | --- |
+| L3 | `resident-api` → `rabbitmq` Pod, 특정 CIDR, `world` 같은 네트워크 대상 |
+| L4 | TCP `5672`, TCP `443`, UDP `53` |
+| `ingress`·`egress` | 목적 Pod의 Ingress 또는 출발 Pod의 Egress 허용 규칙 |
+| `ingressDeny`·`egressDeny` | 특정 L3/L4 통신을 명시적으로 차단하는 규칙 |
+
+Cilium의 Deny 규칙은 Allow 규칙보다 우선한다. 다만 Deny 정책은 HTTP URL·FQDN처럼 L7 대상 자체를 명시적으로 차단하는 기능은 제공하지 않는다.
+
+### HTTP L7 정책
+
+Cilium 전용 정책은 L4 포트 규칙 아래에 L7 규칙을 둘 수 있다. HTTP Method·Path·Header 기준으로 통신을 제한할 수 있다.
+
+```text
+L4 정책
+API Pod → AI API TCP 8080 허용
+
+L7 정책
+API Pod → AI API의 POST /v1/embed 만 허용
+```
+
+HTTP L7 정책은 eBPF만으로 HTTP 내용을 해석하는 방식이 아니다. Cilium은 해당 포트의 트래픽을 Node 로컬 Envoy 프록시로 보내 HTTP Method·Path·Header를 확인한다. 규칙에 맞지 않는 HTTP 요청은 목적 Pod에 전달하지 않고 HTTP `403` 같은 응답으로 거부될 수 있다. DNS 질의는 Cilium DNS Proxy가 별도로 확인하며, 허용되지 않은 질의는 `REFUSED`로 거부할 수 있다.
+
+### DNS·FQDN Egress 정책
+
+Pod가 외부 서비스의 고정되지 않은 IP 대신 도메인 이름으로 통신할 때는 `toFQDNs` 규칙을 사용할 수 있다.
+
+```text
+Pod
+  ↓ DNS 질의
+CoreDNS
+  ↓ 응답: api.example.com → 203.0.113.10
+Cilium DNS Proxy
+  ↓ DNS 응답의 IP를 TTL 동안 기록
+toFQDNs 정책
+  ↓
+api.example.com의 응답 IP로만 Egress 허용
+```
+
+이 방식에서는 Pod의 CoreDNS TCP/UDP `53` 질의도 정책으로 허용해야 한다. Cilium은 DNS Proxy가 본 응답 IP를 TTL 동안 캐시하고, `matchName` 또는 와일드카드 `matchPattern`에 맞는 도메인의 IP만 Egress 대상으로 허용한다.
+
+### 정책이 Node에서 적용되는 흐름
+
+```text
+Kubernetes NetworkPolicy / Cilium 정책 YAML
+  ↓
+Kubernetes API Server
+  ↓
+각 Node의 cilium-agent
+  ├─ L3/L4 정책 → eBPF 프로그램·BPF 맵 갱신
+  └─ L7 정책 → Node 로컬 Envoy와 eBPF 경로 구성
+  ↓
+Pod 패킷 도착
+  ├─ L3/L4 조건 확인
+  └─ 필요 시 HTTP·DNS 내용 추가 확인
+```
+
+따라서 Cilium 정책은 단순한 IP·포트 통제를 넘을 수 있지만, L7·DNS/FQDN 정책을 사용하면 Envoy·DNS Proxy와 그에 따른 정책·장애 분석 범위도 함께 추가된다.
 
 
