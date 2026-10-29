@@ -2,32 +2,21 @@
 
 앞 문서에서는 V3의 서비스·조직 성장에 따라 Kubernetes를 운영 플랫폼으로 도입하고, Control Plane 운영 부담을 줄이기 위해 EKS를 선택하였다.
 
-이 문서에서는 V2 구조에서 유지할 구성요소와 EKS로 이전할 실행 영역을 먼저 구분한다. 이후 개발·스테이징·운영 환경의 분리 범위, EKS 네트워크 기반, Control Plane 운영 경계, Worker Node와 Application 구조를 순서대로 설계한다.
-
-## 목차
-
-1. [전체 인프라·환경 구조](#architecture-overview)
-2. [EKS 네트워크 기반 구조](#network-foundation)
-3. [EKS Control Plane 운영 경계](#control-plane-boundary)
-4. [Worker Node 실행 방식 비교](#worker-node-options)
-5. [CNI·NetworkPolicy](#cni-network-policy-requirements)
-6. [외부 요청 진입과 라우팅 구조](#external-ingress-routing)
+이 문서에서는 V3 서비스의 실행·네트워크·운영 경계를 Kubernetes와 AWS 위에서 어떻게 구성할지 설계한다.
 
 ### 설계 참고
 
-Kubernetes·EKS 관련 개념과 기술적 사실은 별도 문서에 정리하였다. 실제 선택과 결정은 이 설계 문서에서 다룬다.
-
-> **관련 개념 문서**
->
-> EKS·Kubernetes 기반 개념의 상세 설명은 [Kubernetes 운영 기반 개념 정리](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)에 정리하였다.
+Kubernetes·EKS의 상세 개념은 [Kubernetes 운영 기반 개념 정리](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC)에서 확인한다.
 
 <a name="architecture-overview"></a>
 
-## 1. 전체 인프라·환경 구조
+<details>
+<summary><h2>1. 전체 인프라·환경 구조</h2></summary>
 
 V3의 목표는 V2의 AWS 기반 구성요소를 모두 Kubernetes 안으로 옮기는 것이 아니다. 데이터와 외부 서비스는 기존 AWS·외부 환경에 유지하고, ECS Fargate에서 실행하던 Application 영역만 EKS로 전환한다.
 
-### V2 구성요소와 EKS 이전 범위
+<details>
+<summary><strong>1.1. V2 구성요소와 EKS 이전 범위</strong></summary>
 
 | 구분 | V3 방향 |
 | --- | --- |
@@ -43,7 +32,10 @@ V3의 목표는 V2의 AWS 기반 구성요소를 모두 Kubernetes 안으로 옮
 
 EKS는 여러 Application을 독립적으로 배포·확장·운영하는 실행 플랫폼 역할을 맡는다. MySQL의 복제·백업·복구 방식은 이후 데이터 계층 설계에서 계속 관리한다.
 
-### 개발·스테이징·운영 환경 분리 범위
+</details>
+
+<details>
+<summary><strong>1.2. 개발·스테이징·운영 환경 분리 범위</strong></summary>
 
 V3 초기에는 EKS Cluster를 환경마다 분리하지 않는다. 하나의 EKS Cluster 안에서 `dev`, `staging`, `prod` Namespace로 환경을 구분한다.
 
@@ -59,7 +51,10 @@ V3 초기에는 EKS Cluster를 환경마다 분리하지 않는다. 하나의 EK
 >
 > 여러 Cluster의 Control Plane·Add-on·Node를 운영하는 부담보다, 하나의 Cluster 안에서 공통 운영 기준을 빠르게 정립하는 것을 우선한다.
 
-### Cluster 분리 재검토 기준
+</details>
+
+<details>
+<summary><strong>1.3. Cluster 분리 재검토 기준</strong></summary>
 
 Namespace, RBAC, ResourceQuota, 전용 Node Group으로 환경 간 영향을 충분히 제한할 수 있다. 다만 Cluster 자체의 변경은 모든 Namespace가 공유한다.
 
@@ -70,13 +65,20 @@ Namespace, RBAC, ResourceQuota, 전용 Node Group으로 환경 간 영향을 충
 - 운영 환경에 더 강한 접근 격리와 변경 승인 절차가 요구되는 경우
 - 추가 Cluster의 비용과 운영 부담을 감당할 Platform 운영 역량이 확보된 경우
 
+</details>
+</details>
+
+---
+
 <a name="network-foundation"></a>
 
-## 2. EKS 네트워크 기반 구조
+<details>
+<summary><h2>2. EKS 네트워크 기반 구조</h2></summary>
 
 V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하였다. V3에서는 전국 서비스의 민원·AI·SSE 흐름이 하나의 AZ 장애로 모두 멈추지 않도록, 계속 처리해야 하는 실행·통신 경로를 두 AZ에 분산한다.
 
-### 멀티 AZ 구성 대상과 장애 대응
+<details>
+<summary><strong>2.1. 멀티 AZ 구성 대상과 장애 대응</strong></summary>
 
 | 구성요소 | 단일 AZ 장애 시 피해 | 멀티 AZ 대응 |
 | --- | --- | --- |
@@ -97,19 +99,27 @@ ALB는 두 개를 만들지 않는다. 하나의 AWS 관리형 ALB가 두 AZ에 
 >
 > ALB는 두 AZ의 Public Subnet에 배치하고, EKS Worker Node와 Application Pod는 두 AZ의 Private Subnet에 분산한다. 각 AZ에는 외부 통신을 위한 NAT Gateway를 하나씩 둔다.
 
-### 다음 단계
+</details>
+
+**다음 단계**
 
 네트워크 기반을 정했으므로, 다음으로 EKS가 Control Plane에서 관리하는 범위와 V3 Platform 팀이 계속 결정해야 하는 운영 범위를 구분한다.
 
+</details>
+
+---
+
 <a name="control-plane-boundary"></a>
 
-## 3. EKS Control Plane 운영 경계
+<details>
+<summary><h2>3. EKS Control Plane 운영 경계</h2></summary>
 
 EKS를 선택함으로써 API Server, Scheduler, Controller Manager, etcd의 실행·고가용성·장애 구성요소 교체는 AWS가 관리한다. 따라서 V3에서는 Control Plane Node 수나 etcd quorum을 직접 구성하지 않는다.
 
 그러나 Cluster를 사용하는 방식까지 AWS가 결정해 주는 것은 아니다. Platform 팀은 EKS가 제공하는 관리형 Control Plane을 어떤 접근 경로와 변경 원칙으로 운영할지 정해야 한다.
 
-### Kubernetes API Endpoint 접근 방식
+<details>
+<summary><strong>3.1. Kubernetes API Endpoint 접근 방식</strong></summary>
 
 > **결정**
 >
@@ -146,11 +156,18 @@ EKS Private Endpoint → EKS Control Plane
 
 이 선택으로 Public API의 인터넷 노출과 Client VPN의 상시 Endpoint·연결 비용을 피한다. 대신 운영자는 관리용 EC2를 경유해야 하며, 여러 Private 운영 도구를 다수의 운영자가 일상적으로 사용하게 되면 Client VPN 도입을 다시 검토한다.
 
+</details>
+
+</details>
+
+---
+
 <a name="worker-node-options"></a>
 
-## 4. Worker Node 실행 방식 비교
+<details>
+<summary><h2>4. Worker Node 실행 방식 비교</h2></summary>
 
-### V3의 선택
+**V3의 선택**
 
 V3는 **Managed Node Group + Karpenter**로 Worker Node를 운영한다.
 
@@ -164,7 +181,8 @@ V3는 **Managed Node Group + Karpenter**로 Worker Node를 운영한다.
 
 Node 생성·등록·업데이트의 표준 절차는 EKS에 맡긴다. Platform 팀은 Application별 Node 배치와 확장 기준을 관리한다.
 
-### 4.1. Self-managed Node Group
+<details>
+<summary><strong>4.1. Self-managed Node Group</strong></summary>
 
 Self-managed Node Group은 EKS Control Plane을 사용하면서, Worker Node EC2의 생명주기를 Platform 팀이 직접 구성하는 방식이다.
 
@@ -185,7 +203,10 @@ Custom AMI·보안 Agent·초기화 스크립트는 Managed Node Group에서도 
 
 Self-managed 방식의 핵심 제어 범위는 ASG, Node 등록, 업데이트·Drain·교체 절차 자체를 팀이 직접 구성하는 데 있다. V3에는 이 생명주기 절차까지 자체 운영해야 할 요구가 없으므로, Node 내부 설정의 선택권은 유지하면서 반복적인 Node 생명주기 관리는 EKS에 맡긴다.
 
-### 4.2. Managed Node Group
+</details>
+
+<details>
+<summary><strong>4.2. Managed Node Group</strong></summary>
 
 Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scaling Group을 만들고, Node의 생성·Cluster 등록·업데이트·종료 절차를 관리하는 방식이다.
 
@@ -207,7 +228,10 @@ V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되
 >
 > Managed Node Group의 표준 AMI·Node IAM Role·User Data·Bootstrap과 CNI 선택권에 대한 상세 설명은 [Managed Node Group의 Node 초기화·표준 AMI·CNI 선택](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#managed-node-group-details)에 정리하였다.
 
-### 4.3. Karpenter 기반 Node 확장
+</details>
+
+<details>
+<summary><strong>4.3. Karpenter 기반 Node 확장</strong></summary>
 
 Managed Node Group은 API·SSE와 Cluster 운영 구성요소가 항상 실행될 최소 Node 용량을 유지한다. 그러나 트래픽·SSE 연결 수·작업량이 증가해 새 Pod를 기존 Node에 배치하지 못하면, 별도의 Node Auto Scaling 방식이 필요하다.
 
@@ -231,7 +255,7 @@ Pod 배치
 
 V3에서는 Managed Node Group이 기본 용량을 유지하고, Karpenter가 초과 수요를 수용한다. Worker·정기 작업·GPU Embedding은 필요한 인스턴스 사양이 크게 달라질 수 있으므로, NodePool을 분리해 별도 확장 정책을 적용할 수 있다.
 
-#### V3의 선택 근거
+**V3의 선택 근거**
 
 Cluster Autoscaler를 사용하면 API·SSE·Worker·GPU별 Node Group의 인스턴스 사양과 최대 수를 미리 정해야 한다. 현재는 Workload별 Requests·Limits와 GPU·CPU·Memory 요구량이 확정되지 않아, 이 구조를 초기에 고정하면 사용하지 않는 Node Group과 유휴 용량이 생길 수 있다.
 
@@ -245,11 +269,14 @@ Karpenter는 Pending Pod의 CPU·Memory·GPU·배치 조건을 기준으로, Pla
 >
 > Pending Pod의 Node 생성 흐름과 NodePool·EC2NodeClass의 역할은 [Karpenter](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#karpenter)에 정리하였다.
 
-### 4.4. EKS Auto Mode
+</details>
+
+<details>
+<summary><strong>4.4. EKS Auto Mode</strong></summary>
 
 EKS Auto Mode는 EKS Control Plane 관리 범위를 Worker Node와 핵심 Data Plane 구성요소까지 넓힌 방식이다. Managed Node Group과 달리 Node를 만들기 위한 AMI·OS·Bootstrap 설정을 팀이 직접 정하지 않는다.
 
-#### Node 생성 정책과 실제 실행의 분리
+**Node 생성 정책과 실제 실행의 분리**
 
 Auto Mode에서도 Platform 팀은 NodePool·NodeClass를 작성한다. 이는 AWS에 "어떤 조건의 Node를 만들어도 되는가"를 전달하는 Kubernetes 정책이다.
 
@@ -275,7 +302,7 @@ NodeClass는 Auto Mode에서 Platform 팀이 사용하는 **관리형 Launch Tem
 
 Auto Mode도 Karpenter 기반으로 Pending Pod에 맞춰 Node를 확장한다. 다만 일반 EKS에서는 Cluster 안의 Karpenter Controller를 팀이 설치·업데이트·관측하고, Auto Mode에서는 AWS 관리 영역의 실행 기반이 이를 담당한다. 따라서 Auto Mode에서는 NodePool·NodeClass로 Node 조건을 정할 수 있지만, Controller와 Node 내부 구성은 AWS 관리 범위에 속한다.
 
-#### AWS가 함께 관리하는 Data Plane 구성요소
+**AWS가 함께 관리하는 Data Plane 구성요소**
 
 일반 EKS에서는 Node 외에도 VPC CNI, CoreDNS, EBS CSI, AWS Load Balancer Controller, Pod Identity Agent를 설치·업데이트하고 각 구성요소의 IAM 권한과 동작을 관리해야 한다. Auto Mode는 이 구성요소를 AWS 관리 방식으로 제공한다.
 
@@ -289,7 +316,7 @@ Auto Mode도 Karpenter 기반으로 Pending Pod에 맞춰 Node를 확장한다. 
 
 Auto Mode에서는 기존 `aws-node` DaemonSet 환경 변수, `ENIConfig`, 직접 설치한 Load Balancer Controller의 설정을 그대로 사용할 수 없다. Calico·Cilium 같은 대체 CNI도 사용할 수 없다.
 
-#### Auto Mode의 장점과 제약
+**Auto Mode의 장점과 제약**
 
 | 관점 | 얻는 점 | 제약·대가 |
 | --- | --- | --- |
@@ -306,7 +333,7 @@ Auto Mode에서는 기존 `aws-node` DaemonSet 환경 변수, `ENIConfig`, 직�
 
 Auto Mode Node는 수정하는 서버보다 **교체되는 실행 기반**에 가깝다. AWS는 보안 패치와 구성요소 갱신을 위해 Node를 새 Node로 교체하며, Node의 최대 수명은 21일이다. 따라서 Application의 Replica, PDB, Pod 분산과 NodePool 중단 예산은 Auto Mode에서도 Platform 팀이 설계해야 한다.
 
-#### V3 팀 상황과의 적합성 검토
+**V3 팀 상황과의 적합성 검토**
 
 V2에서는 인프라 담당 2명이 VPC·보안·배포·관측·Database 복구를 함께 맡았다. 따라서 ECS Fargate를 선택해 EC2 Host·OS·Container 실행 기반의 운영 부담을 AWS에 맡기고, 팀은 Application 배포와 서비스 상태에 집중했다.
 
@@ -333,7 +360,10 @@ V3에서 필요한 운영 범위와 Auto Mode의 제약을 비교하면 다음�
 
 결과적으로 Control Plane과 Managed Node Group의 Node 생명주기 절차는 계속 EKS에 맡기면서, V3 서비스에 필요한 Data Plane의 운영 기준과 확장 선택권은 팀이 가지고 있는것이 옳다고 본다.
 
-### 4.5. EKS Fargate
+</details>
+
+<details>
+<summary><strong>4.5. EKS Fargate</strong></summary>
 
 EKS Fargate는 EC2 Worker Node를 구성하지 않고, Fargate Profile 조건에 맞는 Pod마다 AWS가 전용 실행 환경을 제공하는 방식이다.
 
@@ -352,7 +382,7 @@ Fargate 실행 환경 2 ─ manager-api Pod
 Fargate 실행 환경 3 ─ AI 요청 Consumer Pod
 ```
 
-#### Fargate Profile로 실행 대상 지정
+**Fargate Profile로 실행 대상 지정**
 
 Fargate는 Namespace와 Label 조건을 가진 Fargate Profile로 실행 대상을 정한다.
 
@@ -366,7 +396,7 @@ prod Namespace의 workload=api Pod만 Fargate 실행
 
 조건에 맞지 않는 Pod는 Fargate에서 실행되지 않는다. Profile은 수정할 수 없으므로, 조건을 변경하려면 새 Profile을 만들고 기존 Profile을 교체해야 한다.
 
-#### Node 운영을 없애는 대신 Pod 단위로 실행
+**Node 운영을 없애는 대신 Pod 단위로 실행**
 
 | 구분 | Managed Node Group | EKS Fargate |
 | --- | --- | --- |
@@ -378,7 +408,7 @@ prod Namespace의 workload=api Pod만 Fargate 실행
 
 Fargate에서는 Node Group이나 Karpenter를 설치해 Node 수를 늘릴 필요가 없다. HPA가 API Pod 수를 늘리면, 새 Pod마다 Fargate 실행 환경이 생성된다.
 
-#### Pod 자원 요청과 비용
+**Pod 자원 요청과 비용**
 
 Fargate는 Pod의 CPU·Memory `requests`를 기준으로 실행 환경 크기를 정한다. 컨테이너들의 요청량에 Kubernetes 구성요소 운영을 위한 Memory가 추가되고, AWS가 제공하는 CPU·Memory 조합 중 더 큰 단위로 실행된다.
 
@@ -394,7 +424,7 @@ Fargate 내부 kubelet·kube-proxy·containerd 운영 Memory 추가
 
 따라서 Fargate에서는 `requests`를 실제 필요량보다 크게 설정하면 Pod마다 유휴 자원 비용이 발생한다. 여러 Pod가 하나의 Node의 여유 자원을 함께 활용할 수 있는 Managed Node Group과 차이가 있다.
 
-#### 실행·저장소·네트워크 제약
+**실행·저장소·네트워크 제약**
 
 | 영역 | Fargate 제약 | V3에서 확인할 점 |
 | --- | --- | --- |
@@ -407,7 +437,7 @@ Fargate 내부 kubelet·kube-proxy·containerd 운영 Memory 추가
 
 Fargate Pod는 Private Subnet에서 실행되며, ALB·NLB는 Pod IP를 Target으로 연결할 수 있다. 따라서 일반 HTTP API를 ALB 뒤에서 실행하는 구조 자체는 가능하다.
 
-#### V3 Workload에 적용할 때의 고려 사항
+**V3 Workload에 적용할 때의 고려 사항**
 
 | Workload | Fargate에서 가능한 점 | 고려할 제약 |
 | --- | --- | --- |
@@ -418,7 +448,7 @@ Fargate Pod는 Private Subnet에서 실행되며, ALB·NLB는 Pod IP를 Target�
 | 정기 작업 | Job·CronJob 실행 가능 | 실행 종료 후 Fargate 비용은 종료된다. 다만 완료된 Job·Pod가 누적되지 않도록 TTL·정리 정책이 필요 |
 | Cluster 운영 구성요소 | 일부 일반 Pod는 실행 가능 | DaemonSet을 전제로 하는 보안·관측 구성요소는 사용할 수 없음 |
 
-#### V3 팀 상황과의 적합성 검토
+**V3 팀 상황과의 적합성 검토**
 
 V2는 소수 인력이 Host·OS 운영을 줄이기 위해 ECS Fargate를 선택했다. EKS Fargate도 Node Group·AMI·OS 패치를 직접 운영하지 않는다는 장점이 있다.
 
@@ -433,7 +463,10 @@ V2는 소수 인력이 Host·OS 운영을 줄이기 위해 ECS Fargate를 선택
 
 예를 들어 매일 정해진 시각에 실행 후 종료되는 집계·정산·일회성 후처리 작업은 Fargate Profile로 분리할 수 있다. 단순히 정기 작업이라는 이유만으로 선택하지 않고, 실행 시간·자원 요청량·기존 Node 여유 용량을 기준으로 판단한다.
 
-### V3 Worker Node 운영 범위 정리
+</details>
+
+<details>
+<summary><strong>4.6. V3 Worker Node 운영 범위 정리</strong></summary>
 
 V3는 Self-managed처럼 Worker Node 전체를 직접 운영하지 않고, Auto Mode처럼 Data Plane 전체를 AWS에 위임하지도 않는다. 반복적이고 표준화된 Node 생명주기 절차는 EKS에 맡기고, 서비스 특성에 따라 달라지는 실행·확장 기준은 Platform 팀이 관리한다.
 
@@ -450,11 +483,18 @@ Self-managed는 Node 등록·AMI 교체·업데이트·Drain 절차까지 팀이
 
 따라서 V3는 **EKS Control Plane + Managed Node Group의 기본 용량 + 직접 운영하는 Karpenter의 탄력 확장**으로 운영한다. Fargate는 기본 실행 방식이 아니라, 기존 Node 여유 용량보다 Pod 단위 실행이 유리한 단발·단기 작업에만 조건부로 병행한다.
 
+</details>
+
+</details>
+
+---
+
 <a name="cni-network-policy-requirements"></a>
 
-## 5. CNI·NetworkPolicy
+<details>
+<summary><h2>5. CNI·NetworkPolicy</h2></summary>
 
-### V3의 선택
+**V3의 선택**
 
 V3의 주 CNI는 **Cilium + AWS ENI IPAM**으로 운영한다.
 
@@ -464,7 +504,8 @@ Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외�
 
 따라서 CNI 후보를 비교하기 전에, **어떤 Pod가 어디에 연결되고 무엇을 차단할지**를 정리한다.
 
-### 5.1. Workload별 통신 요구사항
+<details>
+<summary><strong>5.1. Workload별 통신 요구사항</strong></summary>
 
 | 구분 | Workload | 통신 설계에서 확인할 역할 |
 | --- | --- | --- |
@@ -478,7 +519,7 @@ Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외�
 
 이 중 **MQ를 사용하는 흐름은 챗봇 요청**이다. 문서 색인과 정기 작업은 각각 Outbox Worker와 Job 실행 흐름으로 구분해 본다.
 
-### 외부 요청 진입 경로
+**외부 요청 진입 경로**
 
 | 출발 | 대상 | 목적 |
 | --- | --- | --- |
@@ -488,7 +529,7 @@ Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외�
 
 외부 ALB는 API와 SSE Workload에만 요청을 전달한다. Worker, AI API, `embedding-service`, RabbitMQ는 외부 Ingress 대상이 아니다.
 
-### Workload별 허용 통신
+**Workload별 허용 통신**
 
 ```text
 사용자 브라우저 ── ALB ── resident-api · manager-api
@@ -519,17 +560,20 @@ Batch Job·CronJob ── 실행 목적에 필요한 MySQL·AI API 등
 
 AI 요청 Consumer는 AI 응답을 받은 뒤 MySQL에 응답을 저장하고 Redis 락을 해제한 뒤 Redis Pub/Sub 이벤트를 발행한다. `sse-connection`은 이 이벤트를 구독해 사용자 브라우저에 전달한다. AI 요청 Consumer는 Qdrant·RunPod에 직접 접근하지 않는다.
 
-### 5.2. 네트워크 통제 범위
+</details>
+
+<details>
+<summary><strong>5.2. 네트워크 통제 범위</strong></summary>
 
 앞에서는 V3 Workload별로 필요한 통신 경로를 확인하였다. 이제 이 경로를 기준으로 외부 요청, Pod 간 통신, 환경 간 통신, Cluster 밖 데이터 계층 접근을 어디까지 허용·차단할지 정한다.
 
 이 통제 범위가 이후 CNI와 NetworkPolicy 구현 방식을 선택하는 기준이 된다.
 
-### 5.2.1. 외부 요청 진입 통제
+**외부 요청 진입 통제**
 
 인터넷에서 시작한 요청은 ALB를 통해 `resident-api`, `manager-api`, `sse-connection`에만 전달한다. AI API, `embedding-service`, RabbitMQ, Worker는 외부 Ingress 대상으로 두지 않는다.
 
-### 5.2.2. 환경 Namespace 간 통제
+**환경 Namespace 간 통제**
 
 V3는 하나의 EKS Cluster 안에서 `dev`·`staging`·`prod` Namespace를 환경 경계로 사용한다. 이후 NetworkPolicy로 환경 사이 Pod 통신을 기본 차단한다. 환경별 Namespace는 배포 대상, Secret, 자원 상한, NetworkPolicy를 분리하는 기준이 된다.
 
@@ -552,7 +596,10 @@ V3는 환경 Namespace를 유지하고, 각 환경 안에서는 `resident-api`, 
 
 Namespace 자체가 사람 또는 Pod의 접근 권한을 자동으로 차단하지는 않는다. 운영자·배포 도구·Controller의 Kubernetes API 권한은 RBAC으로, Pod 사이 실제 통신은 NetworkPolicy로 각각 제한한다.
 
-### 5.3. CNI 후보 비교
+</details>
+
+<details>
+<summary><strong>5.3. CNI 후보 비교</strong></summary>
 
 CNI는 Pod 생성 시 Pod IP와 네트워크 경로를 구성하는 Kubernetes 네트워크 플러그인이다. 앞에서 정한 통신 경계를 실제로 적용하려면, Pod IP·Node 간 전달 경로·NetworkPolicy를 어떤 방식으로 구성할지 결정해야 한다.
 
@@ -560,7 +607,7 @@ CNI는 Pod 생성 시 Pod IP와 네트워크 경로를 구성하는 Kubernetes �
 >
 > Pod별 네트워크 네임스페이스, `eth0`·`veth`, Pod IP가 Node·VPC와 연결되는 경로는 [CNI: Pod IP와 네트워크 경로 구성](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cni-pod-network-path)에 정리하였다.
 
-#### 5.3.1. V3에서 고려할 점
+**V3에서 고려할 점**
 
 V3는 AWS EKS·VPC 안에서 Application Pod를 운영한다. On-premise·Multi-cloud로 동일한 Pod 네트워크를 옮겨야 한다는 요구는 현재 없다. 따라서 CNI 후보를 비교할 때는 기능 수보다, 이미 정한 통신 경계와 외부 호출 기준을 어떤 방식으로 적용할 수 있는지가 중요하다.
 
@@ -581,7 +628,7 @@ Backend·AI 팀은 운영 Cluster에 직접 접속해 정책을 수정하지 않
 
 Security Group·Route Table·NAT·IAM은 VPC와 AWS 리소스 경계를 계속 통제한다. CNI는 이 구조를 바꾸는 것이 아니라, Cluster 안 Pod 통신과 Workload별 Egress 정책을 어떤 방식으로 적용할지 결정한다.
 
-#### 5.3.2. Amazon VPC CNI
+**Amazon VPC CNI**
 
 Amazon VPC CNI는 EKS의 기본 CNI다. Pod에 별도 Overlay 대역을 만들지 않고, VPC Private IP를 그대로 할당해 AWS VPC 네트워크 안에서 Pod를 구성한다.
 
@@ -603,7 +650,7 @@ Amazon VPC CNI는 VPC Private IP·Karpenter 연동을 가장 단순하게 유지
 
 다만 정책 기준은 IP·CIDR·포트다. `api.runpod.ai`처럼 IP가 바뀔 수 있는 외부 도메인만 AI API에 허용하는 정책은 기본 기능으로 표현하기 어렵다. 이를 적용하려면 고정 IP 관리, Egress Proxy, Firewall 같은 별도 구성이 필요하다.
 
-#### 5.3.3. Calico
+**Calico**
 
 Calico는 자체 `IPPool`과 BGP·VXLAN·IP-in-IP 전달 방식을 사용하는 주 CNI로 구성할 수 있다. 그러나 V3는 VPC Private IP를 유지하려 하므로, 현실적인 비교 대상은 Amazon VPC CNI가 Pod IP를 맡고 Calico가 정책만 적용하는 구성이다.
 
@@ -621,7 +668,7 @@ Calico 정책 전용 구성은 Platform 공통 차단 정책에는 적합하다.
 >
 > `IPPool` IP 할당, Felix의 라우팅·정책 적용, BGP·VXLAN·IP-in-IP 전달 방식, Calico 정책과 `iptables`·eBPF 데이터플레인 동작은 [Calico](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#calico-overview)에 정리하였다.
 
-#### 5.3.4. Cilium
+**Cilium**
 
 Cilium은 eBPF를 중심으로 Pod 네트워크·정책·Service 처리를 구성할 수 있는 CNI다. Pod IP는 AWS ENI에서 가져와 VPC Private IP를 사용할 수도 있고, Cilium 자체 Pod CIDR에서 할당할 수도 있다. V3에서는 AWS VPC Private IP 구조를 유지하기 위해 **Cilium 주 CNI + AWS ENI IPAM** 구성을 후보로 본다.
 
@@ -646,7 +693,7 @@ AWS ENI IPAM을 선택하면 Cilium도 Amazon VPC CNI처럼 Pod에 VPC Private I
 >
 > Cilium 전용 정책, Envoy·DNS Proxy, eBPF 프로그램·BPF 맵이 패킷을 처리하는 흐름은 [Cilium NetworkPolicy](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cilium-network-policy)와 [Cilium eBPF 데이터플레인](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#cilium-ebpf-dataplane)에 정리하였다.
 
-#### 5.3.5. 후보 비교와 선택 근거
+**후보 비교와 선택 근거**
 
 V3의 CNI 선택에서는 다음 두 가지를 함께 비교한다.
 
@@ -671,7 +718,7 @@ Cilium은 Amazon VPC CNI의 `aws-node`·`ipamd`를 함께 사용하지 않는다
 
 이 선택은 eBPF 자체의 성능을 이유로 한 것이 아니다. API·Consumer·AI API·RabbitMQ의 내부 통신 경계, 일반 Internet Egress 기본 차단, AI API만의 RunPod 예외를 Workload Label 기준으로 함께 통제하기 위한 선택이다.
 
-#### 5.3.6. Cilium 운영 범위와 단계적 도입
+**Cilium 운영 범위와 단계적 도입**
 
 | 담당 | 운영 범위 |
 | --- | --- |
@@ -687,13 +734,20 @@ Cilium은 Amazon VPC CNI의 `aws-node`·`ipamd`를 함께 사용하지 않는다
 
 초기에는 Pod IP 할당과 ALB·Karpenter 연동을 확인한 뒤, 내부 L3/L4 Allow 정책, Cluster 공통 Deny 정책, RunPod 도메인 Egress 예외 순서로 적용한다.
 
+</details>
+
+</details>
+
+---
+
 <a name="external-ingress-routing"></a>
 
-## 6. 외부 요청 진입과 라우팅 구조
+<details>
+<summary><h2>6. 외부 요청 진입과 라우팅 구조</h2></summary>
 
 앞에서는 Cluster 안 Pod의 통신 경계와 CNI를 정했다. 이제 Internet에서 들어오는 HTTP·HTTPS 요청을 어디에서 수신하고, API·SSE Workload까지 어떤 계층이 라우팅할지 결정한다.
 
-### V3의 선택
+**V3의 선택**
 
 | 구분 | V3 구성 |
 | --- | --- |
@@ -712,7 +766,8 @@ Internet → ALB → API·SSE Pod IP
 
 ALB는 외부 HTTP·HTTPS 라우팅과 Health Check를 맡고, Application은 사용자 인증·인가와 API 기능을 계속 처리한다. 아래에서는 이 구성을 선택한 근거를 정리한다.
 
-### 6.1. 외부 요청 진입 계층 선정
+<details>
+<summary><strong>6.1. 외부 요청 진입 계층 선정</strong></summary>
 
 먼저 외부 진입 계층에 필요한 범위를 정리한다.
 
@@ -746,7 +801,10 @@ ALB는 다중 AZ에서 요청을 분산하고 Health Check 결과에 따라 비�
 >
 > V3의 외부 HTTP·HTTPS 진입점은 AWS ALB로 한다. ALB에는 API·관리자 API·SSE의 Host·Path 라우팅과 Health Check를 맡기고, 사용자 인증·인가와 기능별 Rate Limit은 Application·Redis가 계속 책임진다. 별도 프록시 계층이나 API Gateway는 두지 않는다.
 
-### 6.2. ALB 라우팅 규칙 선언 방식
+</details>
+
+<details>
+<summary><strong>6.2. ALB 라우팅 규칙 선언 방식</strong></summary>
 
 ALB를 선택했더라도 Kubernetes에서 Host·Path와 Service 연결 규칙을 선언해야 한다. 후보는 Kubernetes의 `Ingress`와 `Gateway API`다. 두 방식 모두 AWS Load Balancer Controller가 읽어 같은 ALB의 Listener·Rule을 생성하므로, 실제 요청 경로나 이후 Target 방식이 달라지는 선택은 아니다.
 
@@ -755,9 +813,12 @@ Ingress 또는 Gateway API YAML
         ↓
 AWS Load Balancer Controller
         ↓
-AWS ALB Listener·Host·Path Rule
+Service 참조·EndpointSlice 확인
         ↓
-Application Service → Pod
+AWS ALB Listener·Host·Path Rule·Target Group 구성
+
+실제 요청
+Internet → ALB → Ready Pod IP
 ```
 
 | 구분 | Ingress | Gateway API |
@@ -776,7 +837,10 @@ V3에서는 Platform 팀이 ALB와 외부 Route를 일원화해 관리한다. �
 >
 > 향후 여러 Application 팀이 외부 Route를 독립적으로 운영하거나, 가중치 기반 트래픽 분할이 필요해지면 Gateway API 전환을 다시 검토한다. ALB가 Application Pod에 도달하는 Target 방식과 Service type은 다음 단계에서 결정한다.
 
-### 6.3. ALB Target 방식
+</details>
+
+<details>
+<summary><strong>6.3. ALB Target 방식</strong></summary>
 
 Ingress 규칙이 ALB의 Host·Path 라우팅을 정한다면, Target 방식은 ALB가 최종적으로 어느 주소에 요청을 보낼지를 정한다. 선택지는 Pod IP를 직접 Target으로 등록하는 **IP Target**과 Worker Node의 NodePort를 Target으로 등록하는 **Instance Target**이다.
 
@@ -799,5 +863,9 @@ V3의 Cilium AWS ENI IPAM 구성에서는 Pod가 VPC Private IP를 사용하므�
 > AWS Load Balancer Controller가 `EndpointSlice`의 Ready Pod IP·Port를 ALB Target Group에 등록한다. ALB는 Pod IP로 직접 요청을 전달하고, Cluster 내부 통신은 기존처럼 Service 이름·ClusterIP를 사용한다.
 >
 > 구현 시에는 ALB Health Check 경로와 ALB Security Group에서 Pod IP·Application Port로의 Ingress 허용 범위를 함께 설정한다.
+
+</details>
+
+</details>
 
 
