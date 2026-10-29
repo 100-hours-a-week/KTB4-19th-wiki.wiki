@@ -11,6 +11,7 @@
 3. [EKS Control Plane 운영 경계](#control-plane-boundary)
 4. [Worker Node 실행 방식 비교](#worker-node-options)
 5. [CNI·NetworkPolicy](#cni-network-policy-requirements)
+6. [외부 요청 진입과 라우팅 구조](#external-ingress-routing)
 
 ### 설계 참고
 
@@ -457,7 +458,7 @@ Self-managed는 Node 등록·AMI 교체·업데이트·Drain 절차까지 팀이
 
 V3의 주 CNI는 **Cilium + AWS ENI IPAM**으로 운영한다.
 
-Pod는 AWS ENI에서 받은 VPC Private IP를 사용하고, ALB는 API·SSE Pod를 IP Target으로 등록한다. Platform 팀은 Cilium 정책으로 Cluster 공통 Deny, Workload별 Allow, AI API의 RunPod 도메인 Egress 예외를 관리한다.
+Pod는 AWS ENI에서 받은 VPC Private IP를 사용한다. ALB가 Application Pod에 도달하는 Target 방식은 외부 Ingress 설계 단계에서 결정한다. Platform 팀은 Cilium 정책으로 Cluster 공통 Deny, Workload별 Allow, AI API의 RunPod 도메인 Egress 예외를 관리한다.
 
 Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외부 대상과 통신한다. 이 통신 경계를 먼저 정해야 필요한 연결만 허용할 수 있다.
 
@@ -598,17 +599,17 @@ Amazon VPC CNI는 EKS의 기본 CNI다. Pod에 별도 Overlay 대역을 만들�
 >
 > `aws-node`·`ipamd`가 ENI Secondary IP·Prefix IP를 확보하는 과정, Prefix delegation, 다른 Node의 Pod IP까지 VPC가 라우팅하는 세부 구조는 [Amazon VPC CNI](https://github.com/100-hours-a-week/KTB4-19th-wiki/wiki/Kubernetes-%EC%9A%B4%EC%98%81-%EA%B8%B0%EB%B0%98-%EA%B0%9C%EB%85%90-%EC%A0%95%EB%A6%AC#amazon-vpc-cni)에 정리하였다.
 
-Amazon VPC CNI는 VPC Private IP·ALB IP Target·Karpenter 연동을 가장 단순하게 유지한다. EKS NetworkPolicy 기능을 활성화하면 표준 Kubernetes `NetworkPolicy`로 Label·Namespace·TCP/UDP 포트 기준의 내부 L3/L4 통신을 제한할 수 있다.
+Amazon VPC CNI는 VPC Private IP·Karpenter 연동을 가장 단순하게 유지한다. Pod IP를 ALB Target으로 직접 등록하는 구성도 가능하다. EKS NetworkPolicy 기능을 활성화하면 표준 Kubernetes `NetworkPolicy`로 Label·Namespace·TCP/UDP 포트 기준의 내부 L3/L4 통신을 제한할 수 있다.
 
 다만 정책 기준은 IP·CIDR·포트다. `api.runpod.ai`처럼 IP가 바뀔 수 있는 외부 도메인만 AI API에 허용하는 정책은 기본 기능으로 표현하기 어렵다. 이를 적용하려면 고정 IP 관리, Egress Proxy, Firewall 같은 별도 구성이 필요하다.
 
 #### 5.3.3. Calico
 
-Calico는 자체 `IPPool`과 BGP·VXLAN·IP-in-IP 전달 방식을 사용하는 주 CNI로 구성할 수 있다. 그러나 V3는 VPC Private IP와 ALB IP Target 구조를 유지하려 하므로, 현실적인 비교 대상은 Amazon VPC CNI가 Pod IP를 맡고 Calico가 정책만 적용하는 구성이다.
+Calico는 자체 `IPPool`과 BGP·VXLAN·IP-in-IP 전달 방식을 사용하는 주 CNI로 구성할 수 있다. 그러나 V3는 VPC Private IP를 유지하려 하므로, 현실적인 비교 대상은 Amazon VPC CNI가 Pod IP를 맡고 Calico가 정책만 적용하는 구성이다.
 
 | 구분 | Calico의 특징 | V3에서 확인할 점 |
 | --- | --- | --- |
-| Pod IP·ALB | 정책 전용 구성에서는 Amazon VPC CNI의 VPC Private IP·ALB IP Target을 그대로 사용 | 기존 AWS 네트워크 구조를 유지 |
+| Pod IP·ALB | 정책 전용 구성에서는 Amazon VPC CNI의 VPC Private IP를 그대로 사용 | 기존 AWS 네트워크 구조를 유지하고, ALB Target 방식은 별도 결정 |
 | 공통 정책 | `GlobalNetworkPolicy`, 명시적 `Deny`, `Tier`·`order` 제공 | Platform 팀이 환경 경계·기본 차단 정책을 우선순위로 관리 가능 |
 | 내부 통신 | Kubernetes `NetworkPolicy`와 Calico 정책으로 Label·Namespace·TCP/UDP 포트 통제 | V3의 API·Consumer·AI API·RabbitMQ 내부 경계 표현 가능 |
 | 외부 Egress | Calico Open Source 정책은 IP·CIDR 중심 | RunPod처럼 IP가 고정되지 않은 외부 도메인은 정책만으로 제한하기 어려움 |
@@ -622,11 +623,11 @@ Calico 정책 전용 구성은 Platform 공통 차단 정책에는 적합하다.
 
 #### 5.3.4. Cilium
 
-Cilium은 eBPF를 중심으로 Pod 네트워크·정책·Service 처리를 구성할 수 있는 CNI다. Pod IP는 AWS ENI에서 가져와 VPC Private IP를 사용할 수도 있고, Cilium 자체 Pod CIDR에서 할당할 수도 있다. V3에서는 AWS VPC·ALB IP Target 구조를 유지하기 위해 **Cilium 주 CNI + AWS ENI IPAM** 구성을 후보로 본다.
+Cilium은 eBPF를 중심으로 Pod 네트워크·정책·Service 처리를 구성할 수 있는 CNI다. Pod IP는 AWS ENI에서 가져와 VPC Private IP를 사용할 수도 있고, Cilium 자체 Pod CIDR에서 할당할 수도 있다. V3에서는 AWS VPC Private IP 구조를 유지하기 위해 **Cilium 주 CNI + AWS ENI IPAM** 구성을 후보로 본다.
 
 | 구분 | Cilium의 특징 | V3에서 확인할 점 |
 | --- | --- | --- |
-| Pod IP | AWS ENI IPAM을 쓰면 VPC Private IP를 할당. Cluster Pool IPAM을 쓰면 Cilium 자체 Pod CIDR에서 할당 | AWS VPC·ALB IP Target 구조를 유지하려면 AWS ENI IPAM이 자연스러움. 자체 Pod CIDR을 쓸 이유가 있는지 확인 필요 |
+| Pod IP | AWS ENI IPAM을 쓰면 VPC Private IP를 할당. Cluster Pool IPAM을 쓰면 Cilium 자체 Pod CIDR에서 할당 | AWS VPC Private IP 구조를 유지하려면 AWS ENI IPAM이 자연스러움. 자체 Pod CIDR을 쓸 이유가 있는지 확인 필요 |
 | Node 간 통신 | AWS ENI IPAM은 VPC 라우팅 사용. Cluster Pool은 Native Routing 또는 VXLAN·Geneve Overlay 선택 | 자체 Pod CIDR을 쓰면 VPC Route·BGP 또는 Overlay 전달 방식까지 함께 설계해야 함 |
 | 정책 | Kubernetes `NetworkPolicy`와 Cilium 전용 정책을 함께 적용 | 현재 필요한 Label·Namespace·TCP/UDP L3/L4 통제 가능. `ingressDeny`·`egressDeny` 같은 명시적 L3/L4 차단도 사용 가능 |
 | 공통 정책 | `CiliumClusterwideNetworkPolicy`, 명시적 `Deny` 정책 지원 | Platform 팀이 환경 경계·일반 Internet Egress 기본 차단을 Cluster 공통 기준으로 적용 가능 |
@@ -654,7 +655,7 @@ V3의 CNI 선택에서는 다음 두 가지를 함께 비교한다.
 
 V3는 기존 AWS VPC 안에서 EKS를 운영하며, ALB·Security Group·NAT·S3와 Cluster 밖 MySQL·Redis·Qdrant에 연결한다. On-premise 또는 Multi-cloud로 Pod 네트워크를 이전해야 하는 요구는 현재 없다.
 
-따라서 Pod도 VPC Private IP를 사용한다. ALB는 API·SSE Pod를 IP Target으로 등록하고, Node 간 Pod 통신은 VPC 라우팅을 사용한다. 별도 Pod CIDR의 Route·Overlay를 추가로 운영하지 않는 방향을 기준으로 후보를 비교한다.
+따라서 Pod도 VPC Private IP를 사용하고 Node 간 Pod 통신은 VPC 라우팅을 사용한다. ALB가 Application Pod에 도달하는 Target 방식은 외부 Ingress 설계에서 비교한다. 별도 Pod CIDR의 Route·Overlay를 추가로 운영하지 않는 방향을 기준으로 후보를 비교한다.
 
 | 후보 구성 | Pod IP·Node 간 전달 | Platform 공통 정책 | AI API → RunPod 예외 |
 | --- | --- | --- | --- |
@@ -664,7 +665,7 @@ V3는 기존 AWS VPC 안에서 EKS를 운영하며, ALB·Security Group·NAT·S3
 
 **별도 Pod CIDR 주 CNI를 선택하지 않은 이유**
 
-Calico `IPPool` 또는 Cilium Cluster Pool IPAM을 주 CNI로 사용하면 Pod가 VPC와 별도 CIDR을 사용한다. 이 경우 ALB·VPC가 Pod IP에 도달하도록 Route·BGP 또는 Overlay 전달 방식을 추가로 운영해야 한다. V3는 AWS VPC Private IP·ALB IP Target 구조를 유지하므로, 이 추가 구성이 필요한 상황으로 보지 않는다.
+Calico `IPPool` 또는 Cilium Cluster Pool IPAM을 주 CNI로 사용하면 Pod가 VPC와 별도 CIDR을 사용한다. 이 경우 VPC가 Pod IP에 도달하도록 Route·BGP 또는 Overlay 전달 방식을 추가로 운영해야 한다. V3는 AWS VPC Private IP 구조를 유지하므로, 이 추가 구성이 필요한 상황으로 보지 않는다.
 
 Cilium은 Amazon VPC CNI의 `aws-node`·`ipamd`를 함께 사용하지 않는다. Cilium이 AWS ENI에서 VPC Private IP를 확보·Pod에 할당하고, Platform 공통 Deny·Workload별 Allow·AI API의 RunPod 도메인 Egress 예외를 같은 정책 체계에서 관리한다.
 
@@ -685,5 +686,118 @@ Cilium은 Amazon VPC CNI의 `aws-node`·`ipamd`를 함께 사용하지 않는다
 ```
 
 초기에는 Pod IP 할당과 ALB·Karpenter 연동을 확인한 뒤, 내부 L3/L4 Allow 정책, Cluster 공통 Deny 정책, RunPod 도메인 Egress 예외 순서로 적용한다.
+
+<a name="external-ingress-routing"></a>
+
+## 6. 외부 요청 진입과 라우팅 구조
+
+앞에서는 Cluster 안 Pod의 통신 경계와 CNI를 정했다. 이제 Internet에서 들어오는 HTTP·HTTPS 요청을 어디에서 수신하고, API·SSE Workload까지 어떤 계층이 라우팅할지 결정한다.
+
+### V3의 선택
+
+| 구분 | V3 구성 |
+| --- | --- |
+| 외부 HTTP·HTTPS 진입점 | AWS ALB |
+| ALB 라우팅 규칙 선언 | `Ingress` + AWS Load Balancer Controller |
+| 공개 Application Service | `ClusterIP` |
+| ALB Target | Ready Pod IP를 등록하는 IP Target |
+
+```text
+설정 반영 경로
+Ingress YAML → AWS Load Balancer Controller → ALB Listener·Host·Path Rule
+
+실제 요청 경로
+Internet → ALB → API·SSE Pod IP
+```
+
+ALB는 외부 HTTP·HTTPS 라우팅과 Health Check를 맡고, Application은 사용자 인증·인가와 API 기능을 계속 처리한다. 아래에서는 이 구성을 선택한 근거를 정리한다.
+
+### 6.1. 외부 요청 진입 계층 선정
+
+먼저 외부 진입 계층에 필요한 범위를 정리한다.
+
+| V3 외부 진입 요구 | 의미 |
+| --- | --- |
+| API·SSE 공개 | `resident-api`, `manager-api`, `sse-connection`만 Internet에서 접근 |
+| HTTP·HTTPS 라우팅 | Host·Path 기준으로 세 Workload 분기 |
+| SSE 연결 유지 | 장시간 HTTP 연결을 API 요청과 분리해 전달 |
+| Application 책임 유지 | 사용자 인증·인가와 API 기능·버전 동작은 Application에서, 기능별 Rate Limit 상태·카운터는 Redis에서 처리 |
+| 내부 구성요소 비공개 | RabbitMQ·AI API·Embedding·Consumer는 Internet 요청 대상으로 노출하지 않음 |
+
+외부 진입 계층의 책임은 다음처럼 나눈다. 외부 파트너별 API Key·Usage Plan처럼 API 소비자 단위의 정책은 현재 요구사항에 없다.
+
+| 책임 | 담당 |
+| --- | --- |
+| HTTP·HTTPS 수신, Host·Path 라우팅, Health Check | ALB |
+| 사용자 인증·인가, API 기능·버전 동작 | Application |
+| 기능별 Rate Limit 상태·카운터 | Redis |
+| 외부 API 소비자별 API Key·Usage Plan·호출 한도 | 현재 요구 없음 |
+
+| 외부 진입 구조 | 요청 경로 | 현재 판단 |
+| --- | --- | --- |
+| **ALB 직접 라우팅** | Internet → ALB → Application 대상 | Host·Path 분기·SSE 연결·Health Check를 충족. 기존 운영 경험도 있어 선택 |
+| NLB + NGINX·Traefik | Internet → NLB → 프록시 Pod → Application 대상 | NLB는 L4 전달만 담당하므로 별도 L7 프록시 운영이 필요 |
+| ALB + NGINX·Traefik | Internet → ALB → 프록시 Pod → Application 대상 | 현재 ALB가 충족하는 라우팅 외에 중앙 프록시 정책 요구가 없음 |
+| API Gateway + 내부 연결 | Internet → API Gateway → 내부 대상 | 외부 API 소비자별 API Key·Usage Plan·호출량 제한을 앞단에서 관리할 때 적합. 현재는 외부 소비자 정책 요구가 없어 제외 |
+
+ALB는 다중 AZ에서 요청을 분산하고 Health Check 결과에 따라 비정상 Application 대상을 제외한다. V3는 ALB에 외부 L7 라우팅과 가용성 확인을 맡기고, 사용자·기능 정책은 기존처럼 Application·Redis가 책임진다. 따라서 별도 프록시 계층이나 API 관리 계층은 추가하지 않는다.
+
+> **결정**
+>
+> V3의 외부 HTTP·HTTPS 진입점은 AWS ALB로 한다. ALB에는 API·관리자 API·SSE의 Host·Path 라우팅과 Health Check를 맡기고, 사용자 인증·인가와 기능별 Rate Limit은 Application·Redis가 계속 책임진다. 별도 프록시 계층이나 API Gateway는 두지 않는다.
+
+### 6.2. ALB 라우팅 규칙 선언 방식
+
+ALB를 선택했더라도 Kubernetes에서 Host·Path와 Service 연결 규칙을 선언해야 한다. 후보는 Kubernetes의 `Ingress`와 `Gateway API`다. 두 방식 모두 AWS Load Balancer Controller가 읽어 같은 ALB의 Listener·Rule을 생성하므로, 실제 요청 경로나 이후 Target 방식이 달라지는 선택은 아니다.
+
+```text
+Ingress 또는 Gateway API YAML
+        ↓
+AWS Load Balancer Controller
+        ↓
+AWS ALB Listener·Host·Path Rule
+        ↓
+Application Service → Pod
+```
+
+| 구분 | Ingress | Gateway API |
+| --- | --- | --- |
+| 규칙 구성 | `Ingress` 객체에 Host·Path → Service 규칙 작성 | `Gateway`에 외부 입구, `HTTPRoute`에 Host·Path → Service 규칙 작성 |
+| 구현체 선택 | `ingressClassName`으로 AWS Load Balancer Controller 선택 | `GatewayClass`로 AWS Load Balancer Controller 선택 |
+| Route 분리 | 여러 Ingress 객체로 분리 가능 | 여러 `HTTPRoute`로 분리 가능 |
+| 분리 구조 | 공통 ALB 설정과 Route 규칙을 Ingress·Controller 설정으로 관리 | 공통 입구와 Route의 역할을 API 객체로 명시적으로 분리 |
+| 적합한 상황 | 하나의 운영 주체가 비교적 적은 외부 Route를 관리 | 여러 팀·Namespace가 공통 입구 아래에서 각자 Route를 관리하거나, 가중치 기반 트래픽 분할이 필요한 경우 |
+
+V3에서는 Platform 팀이 ALB와 외부 Route를 일원화해 관리한다. 현재 공개 Route도 `resident-api`, `manager-api`, `sse-connection` 세 개이며, 팀별 Route 직접 운영이나 가중치 기반 배포 요구는 없다. Ingress도 여러 객체로 분리하고 RBAC·GitOps 승인으로 변경 권한을 통제할 수 있으므로, Gateway API의 역할 분리 구조가 현재 필수는 아니다.
+
+> **결정**
+>
+> V3는 `Ingress + AWS Load Balancer Controller`로 ALB 라우팅 규칙을 선언한다. `public-ingress`에서 API·관리자 API·SSE의 Host·Path → Service 규칙을 관리한다.
+>
+> 향후 여러 Application 팀이 외부 Route를 독립적으로 운영하거나, 가중치 기반 트래픽 분할이 필요해지면 Gateway API 전환을 다시 검토한다. ALB가 Application Pod에 도달하는 Target 방식과 Service type은 다음 단계에서 결정한다.
+
+### 6.3. ALB Target 방식
+
+Ingress 규칙이 ALB의 Host·Path 라우팅을 정한다면, Target 방식은 ALB가 최종적으로 어느 주소에 요청을 보낼지를 정한다. 선택지는 Pod IP를 직접 Target으로 등록하는 **IP Target**과 Worker Node의 NodePort를 Target으로 등록하는 **Instance Target**이다.
+
+| 구분 | IP Target | Instance Target |
+| --- | --- | --- |
+| ALB Target Group 등록 대상 | Ready Pod의 IP·Application Port | Worker Node의 IP·NodePort |
+| Service type | 일반적으로 `ClusterIP` | `NodePort` |
+| 요청 경로 | ALB → Pod IP | ALB → Worker Node:NodePort → `kube-proxy` → Pod IP |
+| Pod 선택 | Load Balancer Controller가 `EndpointSlice`를 보고 Ready Pod IP를 Target Group에 등록 | `kube-proxy`가 `EndpointSlice`를 보고 Ready Pod를 선택 |
+| 적합한 환경 | Pod IP가 VPC에서 직접 도달 가능한 환경 | Pod가 별도 CIDR·Overlay를 사용하거나, ALB가 Pod IP까지 직접 도달하기 어려운 환경 |
+
+`ClusterIP`는 IP Target과 별개로 Cluster 내부 Service 통신에 사용한다. 외부 ALB 요청은 IP Target 방식으로 Ready Pod IP에 직접 전달한다.
+
+V3의 Cilium AWS ENI IPAM 구성에서는 Pod가 VPC Private IP를 사용하므로 두 방식 모두 구성할 수 있다. 다만 API·SSE Pod를 ALB Target Group에서 Ready Pod 단위로 관리하고, Worker Node의 NodePort를 추가로 열지 않기 위해 IP Target을 사용한다.
+
+> **결정**
+>
+> V3의 외부 ALB는 **IP Target**을 사용하고, 공개 Application Service는 `ClusterIP`로 정의한다.
+>
+> AWS Load Balancer Controller가 `EndpointSlice`의 Ready Pod IP·Port를 ALB Target Group에 등록한다. ALB는 Pod IP로 직접 요청을 전달하고, Cluster 내부 통신은 기존처럼 Service 이름·ClusterIP를 사용한다.
+>
+> 구현 시에는 ALB Health Check 경로와 ALB Security Group에서 Pod IP·Application Port로의 Ingress 허용 범위를 함께 설정한다.
 
 
