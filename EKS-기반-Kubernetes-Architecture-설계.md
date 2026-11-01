@@ -868,4 +868,146 @@ V3의 Cilium AWS ENI IPAM 구성에서는 Pod가 VPC Private IP를 사용하므�
 
 </details>
 
+---
+
+<a name="iam-rbac-boundary"></a>
+<details>
+<summary><h2>7. IAM·RBAC 권한 경계</h2></summary>
+
+앞에서는 Internet 요청이 ALB를 거쳐 Application Pod에 도달하는 경로를 정했다. 이제 Platform 운영자·배포 도구·Controller·Application Pod가 Cluster와 AWS 리소스를 어느 범위까지 조작할 수 있는지 구분한다.
+
+<details>
+<summary><strong>7.1. V3 권한을 나누는 기준</strong></summary>
+
+EKS에서는 AWS IAM과 Kubernetes 권한이 이어지지만, 하나의 권한 체계로 모두 처리하지 않는다. 이후 비교와 설계는 접근 대상에 따라 다음 세 경계로 나눈다.
+
+| 권한 경계 | 권한이 필요한 주체 | 대상 | 이후 확인할 내용 |
+| --- | --- | --- | --- |
+| Cluster 진입 | Platform 운영자·외부 운영 도구 | EKS Kubernetes API | 어떤 IAM 주체가 Cluster에 인증·접근할 수 있는가 |
+| Kubernetes 리소스 조작 | 배포 도구·Controller·필요한 운영 Pod | Pod·Deployment·Service·Secret 등 Kubernetes 리소스 | 어느 Namespace의 어떤 리소스를 조회·생성·수정할 수 있는가 |
+| AWS 리소스 호출 | AWS API 호출이 필요한 Controller·Workload Pod | ALB·EC2·EBS·S3 등 AWS 리소스 | 어떤 Pod가 어떤 AWS API를 호출할 수 있는가 |
+
+Pod 사이의 실제 네트워크 연결 허용·차단은 별도 문제다. `resident-api`와 RabbitMQ처럼 어떤 Pod가 어느 Pod·외부 대상에 통신할 수 있는지는 5장에서 정한 CNI·NetworkPolicy·Security Group으로 통제한다.
+
+</details>
+
+<details>
+<summary><strong>7.2. EKS Cluster 접근 권한</strong></summary>
+
+EKS Cluster에 직접 접근하려면 IAM 주체를 Kubernetes API의 인증 대상으로 등록해야 한다. 기존에는 `aws-auth` ConfigMap으로 IAM Role·User를 Kubernetes 사용자·그룹에 매핑했으며, EKS는 이를 대체할 Access Entry를 제공한다.
+
+**V3의 선택**
+
+V3는 새 EKS Cluster를 `API` 인증 모드로 구성하고, `aws-auth` ConfigMap을 사용하지 않는다. Platform 운영자의 Cluster 접근은 **EKS Access Entry**로 관리한다. Access Entry는 IAM 주체가 EKS Kubernetes API에 들어올 수 있는지를 관리한다.
+
+| 구분 | `aws-auth` ConfigMap | EKS Access Entry |
+| --- | --- | --- |
+| 관리 위치 | Cluster 안 Kubernetes ConfigMap | EKS API |
+| IAM 주체 등록 | ConfigMap의 Role·User 매핑 수정 | IAM Principal별 Access Entry 생성 |
+| 변경·감사 경로 | Kubernetes 리소스 변경 이력 중심 | AWS API·IaC·CloudTrail 기반 관리 가능 |
+| 이후 Kubernetes 권한 연결 | Kubernetes Group과 RBAC 사용 | EKS Access Policy 또는 Kubernetes Group·RBAC 사용 |
+
+**선택 근거**
+
+- Platform 운영자의 IAM Role별 Cluster 접근 권한을 EKS API·Terraform 등 AWS 관리 경로에서 생성·회수할 수 있다.
+- Cluster 내부 `aws-auth` ConfigMap에 운영자 Role 매핑을 별도로 유지·수정하지 않아도 된다.
+- IAM Role별 접근 설정과 변경 이력을 CloudTrail·IaC 흐름으로 남길 수 있다.
+
+V3의 일반 배포와 Application 변경은 Git과 Argo CD로 처리한다. 따라서 모든 개발자·CI가 EKS API에 직접 접근할 필요는 없다. 직접 접근 대상은 장애 대응과 Cluster 운영을 수행하는 Platform 운영자로 제한한다.
+
+| 주체 | EKS Kubernetes API 직접 접근 | 역할 |
+| --- | --- | --- |
+| Platform 운영자 | 허용 | 관리용 EC2를 경유해 `kubectl`·`helm`으로 Cluster 운영·장애 대응 |
+| Argo CD | 별도 Access Entry 없음 | Cluster 내부 ServiceAccount 권한으로 승인된 Git 상태 반영 |
+| CI | 허용하지 않음 | Image Build·ECR Push·Git 배포 설정 변경 |
+| Backend·AI 팀 | 허용하지 않음 | Git PR·관측 도구를 통한 배포 요청·상태 확인 |
+
+</details>
+
+<details>
+<summary><strong>7.3. Kubernetes 리소스 권한</strong></summary>
+
+Platform 운영자는 Kubernetes Group으로, Cluster 내부 Controller는 전용 ServiceAccount로 RBAC 권한을 받는다. 일반 Application Pod에는 Kubernetes API 권한을 주지 않는다.
+
+#### 1. Platform 운영자 권한
+
+Platform 운영자는 7.2에서 만든 Access Entry로 Cluster에 들어온다. 이후 Kubernetes API에서 무엇을 할 수 있는지는 EKS Access Policy 또는 Kubernetes Group + RBAC으로 정한다. 두 방식의 차이는 **입장 권한이 아니라, 입장 후 Kubernetes 리소스 권한을 정의하는 방식**이다.
+
+| 구분 | EKS Access Policy | Kubernetes Group + RBAC |
+| --- | --- | --- |
+| 권한 부여 방식 | Access Entry에 AWS 제공 Policy를 연결 | Access Entry에 Group 이름을 연결하고, 그 Group에 RBAC을 연결 |
+| 권한 내용 | `View`·`Edit`·`Admin`·`ClusterAdmin` 같은 고정 묶음 | `Role`·`ClusterRole`에 필요한 리소스와 작업을 직접 작성 |
+| 조정 범위 | Cluster 또는 Namespace 범위만 지정. Policy 내부 규칙은 수정 불가 | Cluster·Namespace·API 리소스·`get`·`list`·`watch`·`create`·`update`·`delete` 등 작업 단위로 지정 |
+| 예시 | `prod` Namespace의 일반 리소스 전체 `Edit` | Karpenter `NodePool` 수정은 허용, Application Secret·RoleBinding 수정은 제외 |
+| 적합한 경우 | 표준 관리자·조회 권한을 빠르게 부여할 때 | Platform 운영 기준에 맞는 최소 권한을 직접 정의할 때 |
+
+**V3의 선택**
+
+V3는 Access Entry에 Kubernetes Group을 연결하고, **Kubernetes RBAC**으로 Platform 운영자 권한을 관리한다.
+
+- 상태 조회와 일반 운영 권한은 필요에 따라 분리한다.
+- Secret·RBAC 변경·Cluster 전체 복구처럼 영향이 큰 권한은 평상시 권한과 분리한다.
+
+AWS의 고정된 `View`·`Edit`·`Admin` 묶음 대신, Platform 운영 역할이 커질 때 Group과 RoleBinding 단위로 권한 범위를 조정한다.
+
+#### 2. Cluster 내부 Controller 권한
+
+Argo CD·Karpenter·Cilium·Load Balancer Controller는 Cluster 안 Pod로 실행된다. Access Entry를 사용하지 않고, 각 구성요소의 전용 ServiceAccount에 필요한 RBAC만 연결한다.
+
+| 주체 | 권한 범위 원칙 |
+| --- | --- |
+| Argo CD | 승인된 Git 상태를 대상 Namespace에 반영하는 권한 |
+| Karpenter·Cilium·Load Balancer Controller 등 | 각 Controller가 감시·생성·수정해야 하는 리소스만 허용 |
+
+#### 3. 일반 Application Pod
+
+`resident-api`·AI 요청 Consumer처럼 Kubernetes 리소스를 관리하지 않는 Pod에는 RoleBinding을 만들지 않는다. ServiceAccount Token 자동 마운트도 비활성화한다.
+
+
+</details>
+
+<details>
+<summary><strong>7.4. Pod의 AWS 리소스 접근 권한</strong></summary>
+
+7.3의 RBAC은 Pod가 Kubernetes API의 Deployment·Service·Secret을 조작할 수 있는지를 정한다. 반면 Cilium·Karpenter·Load Balancer Controller·AI API처럼 AWS API를 호출하는 Pod에는 IAM Role을 별도로 연결해야 한다.
+
+#### V3에서 필요한 조건
+
+| 조건 | V3 상황 | 권한 부여 방식에 필요한 의미 |
+| --- | --- | --- |
+| 기본 실행 환경 | Managed Node Group·Karpenter의 Linux EC2 Node | IRSA와 Pod Identity 모두 사용 가능 |
+| Fargate | 단기 작업 등에 필요할 때만 병행 검토 | Pod Identity를 사용할 수 없으므로 AWS 권한이 필요하면 IRSA 필요 |
+| Cluster 운영 | 새 EKS 환경이며 기존 IRSA 운영 자산 없음 | 기존 방식을 유지해야 하는 전환 비용 없음 |
+| 향후 환경 분리 | `prod`·`non-prod`를 별도 Cluster로 분리할 가능성 | 같은 IAM Role을 여러 Cluster에서 재사용하는 방식을 고려 |
+
+#### IRSA와 Pod Identity 비교
+
+| 구분 | IRSA | EKS Pod Identity |
+| --- | --- | --- |
+| `ServiceAccount → IAM Role` 연결 | ServiceAccount annotation에 Role ARN 지정 | EKS Association에 `Cluster + Namespace + ServiceAccount → IAM Role` 등록 |
+| Role 사용 가능 여부 확인 | IAM Role Trust Policy에 Cluster OIDC Issuer·Namespace·ServiceAccount 조건 지정 | EKS Auth API가 Association을 확인 |
+| 임시 자격 증명 경로 | Pod의 AWS SDK → AWS STS | Pod의 AWS SDK → 같은 Node의 Pod Identity Agent → EKS Auth API |
+| IAM Role Trust Policy | OIDC Provider를 신뢰하고 허용 ServiceAccount를 직접 지정 | `pods.eks.amazonaws.com` EKS 서비스 주체를 신뢰. 실제 Pod↔Role 연결은 Association에서 제한 |
+| Cluster 추가·교체 | 같은 Role을 재사용하려면 새 Cluster OIDC Issuer 조건을 Role마다 추가 | 새 Cluster에 Association만 추가해 Role Trust Policy 재사용 가능 |
+| 지원 환경 | EC2 Node·Fargate·EKS 밖 Kubernetes 등 OIDC 사용 환경 | EKS의 Linux EC2 Worker Node만 지원 |
+
+#### V3 선택 근거
+
+| V3 조건 | 판단 |
+| --- | --- |
+| 새 EKS 환경 | 기존 IRSA 설정·운영 절차를 유지하거나 이전할 이유가 없음 |
+| 기본 Workload는 Linux EC2 Node | Pod Identity Agent를 사용할 수 있음 |
+| `prod`·`non-prod` Cluster 분리 가능성 | 동일 AWS 계정 안에서는 Cluster별 Association만 추가해 IAM Role 재사용 가능 |
+| Fargate는 조건부 사용 | AWS 권한이 필요한 Fargate Workload만 IRSA로 예외 처리 |
+
+> **결정**
+>
+> **기본** — Managed Node Group·Karpenter Node의 Controller·Application Pod에는 **EKS Pod Identity**를 사용한다.
+>
+> **예외** — Fargate처럼 Pod Identity를 지원하지 않는 실행 환경에서 AWS 권한이 필요하면 **IRSA**를 사용한다.
+
+</details>
+
+</details>
+
 
