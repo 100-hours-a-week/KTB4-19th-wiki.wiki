@@ -1389,8 +1389,6 @@ RabbitMQ와 관측 데이터는 Pod가 교체되어도 유지되어야 한다. �
 
 `rabbitmq-headless`는 Replica의 고정 DNS 이름을 제공하고, Application은 일반 Service `rabbitmq`로만 접속한다. Node 한 대가 장애 나면 남은 두 Replica가 과반을 유지하며, StatefulSet은 같은 번호의 Pod와 PVC를 다시 연결한다.
 
-2 AZ의 `2 + 1` 배치는 AZ 전체 장애 시 Quorum을 잃을 수 있다. V3는 세 번째 AZ·NAT Gateway를 추가하지 않고 이 한계를 수용한다. RabbitMQ 복구 뒤 DB의 미완료 AI 요청을 재발행하는 기능은 Backend가 RabbitMQ 도입 전에 구현한다. EBS Snapshot은 실행 중인 Quorum Queue 메시지의 주 복구 수단으로 사용하지 않는다.
-
 #### 관측 구성·데이터
 
 Prometheus·Loki·Grafana는 `observability` 전용 Managed Node Group에서 실행한다. API·RabbitMQ와 Node 자원을 경쟁하지 않게 해 장애 상황에서도 로그·메트릭을 확인할 수 있도록 한다.
