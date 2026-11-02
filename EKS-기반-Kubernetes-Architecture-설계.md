@@ -846,7 +846,7 @@ Ingress 규칙이 ALB의 Host·Path 라우팅을 정한다면, Target 방식은 
 | 구분 | IP Target | Instance Target |
 | --- | --- | --- |
 | ALB Target Group 등록 대상 | Ready Pod의 IP·Application Port | Worker Node의 IP·NodePort |
-| Service type | 일반적으로 `ClusterIP` | `NodePort` |
+| Service type | `ClusterIP` | `NodePort` |
 | 요청 경로 | ALB → Pod IP | ALB → Worker Node:NodePort → `kube-proxy` → Pod IP |
 | Pod 선택 | Load Balancer Controller가 `EndpointSlice`를 보고 Ready Pod IP를 Target Group에 등록 | `kube-proxy`가 `EndpointSlice`를 보고 Ready Pod를 선택 |
 | 적합한 환경 | Pod IP가 VPC에서 직접 도달 가능한 환경 | Pod가 별도 CIDR·Overlay를 사용하거나, ALB가 Pod IP까지 직접 도달하기 어려운 환경 |
