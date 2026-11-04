@@ -1700,14 +1700,14 @@ Application Chart와 values는 Backend·AI 레포에만 둔다. Cloud 레포에�
 <details>
 <summary><strong>13.1. 환경별 동기화 정책</strong></summary>
 
-| 환경 | Git 기준 | 동기화 방식 | 이유 |
+| 환경 | Git 기준 | 동기화 방식 | 직접 변경 발생 시 |
 | --- | --- | --- | --- |
-| `staging` | `staging` 브랜치 | CI 성공·PR 병합 뒤 자동 Sync | 변경된 Image Tag·Chart·values를 빠르게 검증한다. |
-| `prod` | `main` 브랜치 | OutOfSync 상태로 대기 후 수동 Sync | 실제 API·SSE 요청에 영향을 주므로 staging 결과와 Argo CD diff를 확인한 뒤 반영한다. |
+| `staging` | `staging` 브랜치 | CI 성공·PR 병합 뒤 자동 Sync | `selfHeal`로 Git 상태에 자동 복구 |
+| `prod` | `main` 브랜치 | OutOfSync 상태로 대기 후 수동 Sync | OutOfSync 경보 후 운영자가 Git·실제 상태를 판단 |
 
 > **결정**
 >
-> V3는 `staging` Application에 자동 Sync를 적용하고, `prod` Application은 Platform 운영자의 수동 Sync로 반영한다.
+> V3는 `staging` Application에 자동 Sync와 `selfHeal`을 적용하고, `prod` Application은 Platform 운영자의 수동 Sync로 반영한다.
 
 </details>
 
