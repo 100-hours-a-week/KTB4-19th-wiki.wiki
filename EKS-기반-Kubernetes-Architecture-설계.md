@@ -22,13 +22,13 @@ V3의 목표는 V2의 AWS 기반 구성요소를 모두 Kubernetes 안으로 옮
 | --- | --- |
 | VPC | 기존 V2 VPC를 재사용한다. `/16` CIDR을 사용하므로 EKS Node와 Pod를 수용할 IP 공간은 충분하다고 본다. |
 | MySQL | Kubernetes Pod로 이전하지 않고 기존 Cluster 밖의 데이터 계층으로 유지한다. 이미 구축한 MySQL 운영 구조를 EKS 안으로 다시 옮겨 복제·백업·복구 책임을 늘리지 않는다. |
-| Redis | 채팅 처리의 분산 락·SSE Pub/Sub·Rate Limit에 사용하므로 `prod`·`staging` Namespace에 각각 Redis StatefulSet 1 Pod를 배포한다. 초기에는 단일 Pod 중단을 수용하고, Replica·Sentinel 등 고가용성 구성은 운영 고도화 단계에서 결정한다. |
+| Redis | 채팅 처리의 분산 락·Pub/Sub·Rate Limit에 사용하므로 `prod`·`staging` Namespace에 각각 Redis StatefulSet 1 Pod를 배포한다. 초기에는 단일 Pod 중단을 수용하고, Replica·Sentinel 등 고가용성 구성은 운영 고도화 단계에서 결정한다. |
 | RabbitMQ | 챗봇 비동기 요청을 보관하는 EKS 내부 Stateful Workload로 운영한다. |
 | S3 | Cluster 밖 AWS 서비스로 유지한다. |
 | Qdrant | Stateful 데이터 계층이므로 Kubernetes Pod로 이전하지 않고 Cluster 밖에 분리한다. 저장소·백업·복구 방식은 MySQL과 함께 데이터 계층 설계에서 다룬다. |
-| AI API·Embedding | AI API와 `embedding-service`는 EKS 실행 대상으로 포함한다. `embedding-service`는 AWS GPU Node에서 벡터를 생성하고, 생성형 모델 추론은 RunPod 외부 환경을 호출한다. |
+| AI API·Embedding | AI API와 `embedding-service`는 EKS 실행 대상으로 포함한다. `embedding-service`는 `staging`에서는 CPU로 기능을 검증하고, `prod`에서는 AWS GPU Node에서 벡터를 생성한다. 생성형 모델 추론은 RunPod 외부 환경을 호출한다. |
 | Frontend | S3 기반 정적 Frontend 제공 방식을 유지한다. |
-| Application 실행 | ECS Fargate의 API 실행 영역을 EKS의 `resident-api`, `manager-api`, `sse-connection`, AI 요청 Consumer, AI API·`embedding-service`, 정기 작업으로 전환한다. 문서 색인은 `manager-api` 내부 Scheduler가 처리한다. |
+| Application 실행 | ECS Fargate의 API 실행 영역을 EKS의 `resident-api`, `manager-api`, AI 요청 Consumer, AI API·`embedding-service`, 정기 작업으로 전환한다. 문서 색인은 `manager-api` 내부 Scheduler가 처리한다. |
 
 EKS는 여러 Application을 독립적으로 배포·확장·운영하는 실행 플랫폼 역할을 맡는다. MySQL의 복제·백업·복구 방식은 이후 데이터 계층 설계에서 계속 관리한다.
 
@@ -75,7 +75,7 @@ Namespace, RBAC, ResourceQuota, 전용 Node Group으로 환경 간 영향을 충
 <details>
 <summary><h2>2. EKS 네트워크 기반 구조</h2></summary>
 
-V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하였다. V3에서는 전국 서비스의 민원·AI·SSE 흐름이 하나의 AZ 장애로 모두 멈추지 않도록, 계속 처리해야 하는 실행·통신 경로를 두 AZ에 분산한다.
+V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하였다. V3에서는 전국 서비스의 민원·AI 흐름이 하나의 AZ 장애로 모두 멈추지 않도록, 계속 처리해야 하는 실행·통신 경로를 두 AZ에 분산한다.
 
 <details>
 <summary><strong>2.1. 멀티 AZ 구성 대상과 장애 대응</strong></summary>
@@ -83,12 +83,12 @@ V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하�
 | 구성요소 | 단일 AZ 장애 시 피해 | 멀티 AZ 대응 |
 | --- | --- | --- |
 | ALB | 연결된 Target Pod가 한 AZ에만 있으면 해당 AZ 장애 시 사용자 HTTPS 요청 전체 실패 | ALB 하나를 두 AZ의 Public Subnet에 연결해 정상 Pod로 요청 전달 |
-| EKS Worker Node | 같은 AZ의 API·SSE·Worker Pod가 함께 중단 | 두 AZ의 Private Subnet에 분산 |
-| API·SSE Pod | 민원·조회와 실시간 상태 전달이 모두 중단 | 두 AZ의 Node에 분산해 남은 AZ에서 계속 처리 |
+| EKS Worker Node | 같은 AZ의 API·Worker Pod가 함께 중단 | 두 AZ의 Private Subnet에 분산 |
+| API Pod | 민원·조회 요청이 중단 | 두 AZ의 Node에 분산해 남은 AZ에서 계속 처리 |
 | NAT Gateway | RunPod 생성형 모델 호출이 해당 AZ의 NAT에 의존하면 통신 중단 | 각 AZ의 Public Subnet에 하나씩 배치 |
 | S3 | AWS 리전 관리형 서비스 | 별도 AZ 복제 대상이 아님 |
 | RabbitMQ | 챗봇 요청 유실·처리 지연 영향 | EKS 내 Stateful Workload로 운영하며, Replica·EBS·AZ 분산·복구 기준은 MQ 상세 설계에서 결정 |
-| Redis | 채팅 락·SSE 이벤트·Rate Limit 중단 영향 | 환경별 StatefulSet 1 Pod로 EKS 내부에 배포한다. 초기에는 짧은 중단을 수용하고, 장애 영향과 사용량을 바탕으로 고가용성 구성을 결정 |
+| Redis | 채팅 락·Pub/Sub·Rate Limit 중단 영향 | 환경별 StatefulSet 1 Pod로 EKS 내부에 배포한다. 초기에는 짧은 중단을 수용하고, 장애 영향과 사용량을 바탕으로 고가용성 구성을 결정 |
 | Qdrant | Stateful 데이터 계층 장애 영향 | Kubernetes와 분리하고, 가용성·복제·백업·복구는 데이터 계층 설계에서 별도 결정 |
 | MySQL | 데이터 계층 장애 영향은 별도 판단 필요 | 데이터 계층 설계에서 별도로 결정 |
 
@@ -174,7 +174,7 @@ V3는 **Managed Node Group + Karpenter**로 Worker Node를 운영한다.
 
 ```text
 기본 용량  ── Managed Node Group
-              API·SSE·RabbitMQ·Cluster 운영 구성요소를 항상 실행
+              API·RabbitMQ·Cluster 운영 구성요소를 항상 실행
 
 초과 수요  ── Karpenter
               Pending Pod 발생 → 조건에 맞는 Node 생성 → 수요 감소 시 Node 정리
@@ -217,7 +217,7 @@ Managed Node Group은 EKS가 우리 AWS 계정 안에 Worker Node용 Auto Scalin
 | Node 업데이트 | 새 AMI Node 생성, 기존 Node Drain·교체 절차 | 업데이트 시작 시점, 최대 동시 교체 수, PDB·여유 용량 |
 | 장애 Node | 관리 기능 범위의 상태 확인·교체 절차 활용 | 장애 대응 기준과 Application 가용성 기준 |
 | Node 확장 | ASG의 Node 수 변경 기반 제공 | Pod 부족을 감지할 Cluster Autoscaler·Karpenter 등 확장 방식 선택 |
-| Pod 배치 | Node Group에 Label·Taint 설정 지원 | API·SSE·Worker·배치의 Node Group 분리와 배치 기준 |
+| Pod 배치 | Node Group에 Label·Taint 설정 지원 | API·Worker·배치의 Node Group 분리와 배치 기준 |
 | Node 실행 환경 | 표준 EKS Optimized AMI의 릴리스·등록 절차 제공 | 표준·Custom AMI 선택, Launch Template 추가 설정 |
 | Pod 네트워크 | CNI·Add-on이 동작할 EKS 호환 실행 기반 제공 | 다음 단계에서 CNI·NetworkPolicy 구현 방식·설치·업데이트 기준 선택 |
 
@@ -234,12 +234,12 @@ V3는 현재 자체 AMI·커널·특수 Node 초기화 요구사항이 확정되
 <details>
 <summary><strong>4.3. Karpenter 기반 Node 확장</strong></summary>
 
-Managed Node Group은 API·SSE와 Cluster 운영 구성요소가 항상 실행될 최소 Node 용량을 유지한다. 그러나 트래픽·SSE 연결 수·작업량이 증가해 새 Pod를 기존 Node에 배치하지 못하면, 별도의 Node Auto Scaling 방식이 필요하다.
+Managed Node Group은 API와 Cluster 운영 구성요소가 항상 실행될 최소 Node 용량을 유지한다. 그러나 트래픽·작업량이 증가해 새 Pod를 기존 Node에 배치하지 못하면, 별도의 Node Auto Scaling 방식이 필요하다.
 
 Karpenter는 배치되지 못한 Pending Pod를 확인하고, Pod의 CPU·Memory·GPU·Label·Taint 조건과 NodePool 정책에 맞는 EC2 Node를 생성한다.
 
 ```text
-API·SSE·Worker·정기 작업의 Pod 증가
+API·Worker·정기 작업의 Pod 증가
         ↓
 기존 Node에 배치할 공간 부족
         ↓
@@ -252,13 +252,13 @@ Pod 배치
 수요 감소 시 불필요한 Node 정리
 ```
 
-따라서 Karpenter는 Worker·배치 전용이 아니다. API 요청량, SSE 연결 수, Worker 작업량 등 어떤 원인으로든 Pod 수가 늘어 Node가 부족해지면 해당 Pod 조건에 맞춰 확장한다.
+따라서 Karpenter는 Worker·배치 전용이 아니다. API 요청량, Worker 작업량 등 어떤 원인으로든 Pod 수가 늘어 Node가 부족해지면 해당 Pod 조건에 맞춰 확장한다.
 
 V3에서는 Managed Node Group이 기본 용량을 유지하고, Karpenter가 초과 수요를 수용한다. Worker·정기 작업·GPU Embedding은 필요한 인스턴스 사양이 크게 달라질 수 있으므로, NodePool을 분리해 별도 확장 정책을 적용할 수 있다.
 
 **V3의 선택 근거**
 
-Cluster Autoscaler를 사용하면 API·SSE·Worker·GPU별 Node Group의 인스턴스 사양과 최대 수를 미리 정해야 한다. 현재는 Workload별 Requests·Limits와 GPU·CPU·Memory 요구량이 확정되지 않아, 이 구조를 초기에 고정하면 사용하지 않는 Node Group과 유휴 용량이 생길 수 있다.
+Cluster Autoscaler를 사용하면 API·Worker·GPU별 Node Group의 인스턴스 사양과 최대 수를 미리 정해야 한다. 현재는 Workload별 Requests·Limits와 GPU·CPU·Memory 요구량이 확정되지 않아, 이 구조를 초기에 고정하면 사용하지 않는 Node Group과 유휴 용량이 생길 수 있다.
 
 Karpenter는 Pending Pod의 CPU·Memory·GPU·배치 조건을 기준으로, Platform 팀이 NodePool에 허용한 범위 안에서 Node를 선택한다. 따라서 안정적으로 유지해야 하는 기본 용량은 Managed Node Group으로, 수요와 사양이 달라지는 초과 용량은 Karpenter로 운영한다.
 
@@ -338,7 +338,7 @@ Auto Mode Node는 수정하는 서버보다 **교체되는 실행 기반**에 �
 
 V2에서는 인프라 담당 2명이 VPC·보안·배포·관측·Database 복구를 함께 맡았다. 따라서 ECS Fargate를 선택해 EC2 Host·OS·Container 실행 기반의 운영 부담을 AWS에 맡기고, 팀은 Application 배포와 서비스 상태에 집중했다.
 
-V3도 EKS를 통해 Control Plane의 고가용성·복구·버전 관리는 AWS에 맡긴다. 다만 전국 서비스의 API·SSE·Worker·배치가 공통 Cluster 위에서 실행되고, 이를 담당할 Platform 팀이 생긴다. 이 단계에서는 서비스 실행 기반인 Data Plane까지 AWS에 전부 위임할지, Platform 팀이 운영 기준과 변경 통제권을 유지할지를 별도로 검토해야 한다.
+V3도 EKS를 통해 Control Plane의 고가용성·복구·버전 관리는 AWS에 맡긴다. 다만 전국 서비스의 API·Worker·배치가 공통 Cluster 위에서 실행되고, 이를 담당할 Platform 팀이 생긴다. 이 단계에서는 서비스 실행 기반인 Data Plane까지 AWS에 전부 위임할지, Platform 팀이 운영 기준과 변경 통제권을 유지할지를 별도로 검토해야 한다.
 
 | 구분 | V2 ECS Fargate | V3 EKS + Managed Node Group | V3 EKS Auto Mode |
 | --- | --- | --- | --- |
@@ -346,7 +346,7 @@ V3도 EKS를 통해 Control Plane의 고가용성·복구·버전 관리는 AWS�
 | 팀이 통제하는 범위 | Task 정의·배포·Network·관측 | Node AMI·교체 시점·CNI·Add-on·Node 접근을 포함한 Data Plane | Pod·NodePool·NodeClass와 지원되는 Kubernetes 설정 |
 | 현재 팀 상황에서의 의미 | 소수 인력이 Host 운영을 줄이기 위한 선택 | Control Plane 부담은 줄이되, 서비스 실행 기반의 운영 기준은 팀이 유지 | Data Plane 운영 부담도 줄지만, AWS가 정한 운영 모델 안에서 구성 |
 
-V3의 API·SSE·Worker·배치는 각각 실행 시간과 확장 방식이 다르다. 특히 SSE는 연결이 유지되는 동안 Node 용량을 계속 사용하고, Worker·일일 작업은 실행 시점에 따라 Node 수요가 달라진다. Platform 팀은 이 특성에 맞는 Node Group 분리, Node 접근 및 장애 분석 절차, Pod 네트워크·보안 정책, 변경 전 검증 기준을 운영해야 한다.
+V3의 API·Worker·배치는 각각 실행 시간과 확장 방식이 다르다. Worker·일일 작업은 실행 시점에 따라 Node 수요가 달라지므로, Platform 팀은 이 특성에 맞는 Node Group 분리, Node 접근 및 장애 분석 절차, Pod 네트워크·보안 정책, 변경 전 검증 기준을 운영해야 한다.
 
 V3에서 필요한 운영 범위와 Auto Mode의 제약을 비교하면 다음과 같다.
 
@@ -355,7 +355,7 @@ V3에서 필요한 운영 범위와 Auto Mode의 제약을 비교하면 다음�
 | **장애·변경 통제** — 필요하면 Node 내부 상태를 확인하고, 팀의 점검·배포 일정에 맞춰 교체 | Node를 수정하는 대신 교체하는 모델이다. SSH·SSM 직접 접근과 Node의 AMI·Bootstrap 변경이 제한된다. |
 | **네트워크·보안 선택권** — Application 간 통신 경계와 NetworkPolicy 요구에 맞는 구현 방식 선택 | CNI와 NetworkPolicy 구현 방식이 AWS 내장 기능으로 정해진다. Calico·Cilium, `ENIConfig` 등의 방식은 사용할 수 없다. |
 | **운영 도구 확장성** — 서비스 성장에 맞춰 보안·관측 Agent, Node 초기화, 장애 대응 절차를 공통 기준으로 추가 | Custom AMI·User Data·호스트 접근이 제한된다. Host 수준 도구는 AWS가 허용하는 방식 안에서만 구성해야 한다. |
-| **비용 통제** — 최소 Node와 확장 상한을 팀의 실제 사용량에 맞춰 산정 | EC2 비용 외에 Auto Mode 관리형 Node 비용이 추가된다. RPS·SSE 연결 수만으로는 이 비용을 계산할 수 없으며, Requests·Limits와 인스턴스 후보가 정해진 뒤 비교해야 한다. |
+| **비용 통제** — 최소 Node와 확장 상한을 팀의 실제 사용량에 맞춰 산정 | EC2 비용 외에 Auto Mode 관리형 Node 비용이 추가된다. RPS만으로는 이 비용을 계산할 수 없으며, Requests·Limits와 인스턴스 후보가 정해진 뒤 비교해야 한다. |
 
 따라서 V3 초기 Data Plane의 기본 방식으로 EKS Auto Mode를 도입하는 것은 적절하지 않다고 판단했다. EKS 선택으로 Control Plane의 고가용성·복구·버전 관리 부담을 AWS에 위임하였다. 반면 전국 서비스의 실행 기반은 Platform 팀이 공통 네트워크·보안·관측·장애 대응 기준을 발전시키며 운영할 수 있도록, AWS가 정한 Auto Mode의 관리 범위에 두지 않기로 하였다.
 
@@ -433,7 +433,7 @@ Fargate 내부 kubelet·kube-proxy·containerd 운영 Memory 추가
 | DaemonSet | 사용자 DaemonSet 실행 불가 | Node Exporter, 보안 Agent, 자체 Log Agent 등을 Node마다 배포할 수 없음 |
 | 저장소 | EBS Volume 연결 불가. 임시 저장소 또는 EFS Static Volume 사용 | MySQL·Qdrant·S3는 Cluster 밖에 있으므로 API 실행에는 직접 제약이 적다. EBS가 필요한 RabbitMQ StatefulSet은 Fargate 대상이 될 수 없다. |
 | 네트워크 | Amazon VPC CNI 기반이며 대체 CNI 사용 불가 | Calico·Cilium 등 CNI 선택 범위가 제한됨 |
-| 배치 | `topologySpreadConstraints` 미지원, Node Label·Taint 기반 분리 불가. 여러 AZ Subnet을 Profile에 넣어도 균등 분산은 보장되지 않음 | API·SSE·Worker를 Node 단위로 분리하거나 AZ 간 균등 분산하기 어려움 |
+| 배치 | `topologySpreadConstraints` 미지원, Node Label·Taint 기반 분리 불가. 여러 AZ Subnet을 Profile에 넣어도 균등 분산은 보장되지 않음 | API·Worker를 Node 단위로 분리하거나 AZ 간 균등 분산하기 어려움 |
 | 가속기 | GPU 미지원 | AWS GPU Node에서 실행할 Embedding Workload에는 사용할 수 없음 |
 
 Fargate Pod는 Private Subnet에서 실행되며, ALB·NLB는 Pod IP를 Target으로 연결할 수 있다. 따라서 일반 HTTP API를 ALB 뒤에서 실행하는 구조 자체는 가능하다.
@@ -443,7 +443,6 @@ Fargate Pod는 Private Subnet에서 실행되며, ALB·NLB는 Pod IP를 Target�
 | Workload | Fargate에서 가능한 점 | 고려할 제약 |
 | --- | --- | --- |
 | `resident-api`·`manager-api` | HPA로 Pod를 늘리고, Pod 단위로 격리 가능 | Replica마다 전용 실행 비용이 발생 |
-| `sse-connection` | 장시간 연결을 유지하는 Pod 실행 가능 | 연결 Pod마다 CPU·Memory 실행 환경이 계속 유지되어 비용과 자원 효율을 확인해야 함 |
 | AI 요청 Consumer | MQ Consumer Pod 실행 가능 | Worker와 API를 같은 Node에 효율적으로 배치하거나, Worker 전용 Node 정책을 적용할 수 없음 |
 | RabbitMQ StatefulSet | 해당 없음 | EBS Volume이 필요하므로 Fargate에서 실행할 수 없음 |
 | 정기 작업 | Job·CronJob 실행 가능 | 실행 종료 후 Fargate 비용은 종료된다. 다만 완료된 Job·Pod가 누적되지 않도록 TTL·정리 정책이 필요 |
@@ -455,11 +454,11 @@ V2는 소수 인력이 Host·OS 운영을 줄이기 위해 ECS Fargate를 선택
 
 > **현재 판단**
 >
-> V3의 기본 Data Plane은 Node 배치·확장·네트워크·보안·관측 기준을 Platform 팀이 구성할 수 있는 방식으로 운영한다. 따라서 API·SSE·Worker·GPU Embedding Workload의 기본 실행 방식으로 Fargate를 사용하지 않는다.
+> V3의 기본 Data Plane은 Node 배치·확장·네트워크·보안·관측 기준을 Platform 팀이 구성할 수 있는 방식으로 운영한다. 따라서 API·Worker·GPU Embedding Workload의 기본 실행 방식으로 Fargate를 사용하지 않는다.
 
 | 구분 | 실행 방향 | 이유 |
 | --- | --- | --- |
-| API·SSE·Worker·GPU Embedding Workload | Node 기반 실행 방식 | Pod 배치·확장, DaemonSet 도구, CNI·NetworkPolicy, GPU Node 정책을 함께 운영해야 한다. |
+| API·Worker·GPU Embedding Workload | Node 기반 실행 방식 | Pod 배치·확장, DaemonSet 도구, CNI·NetworkPolicy, GPU Node 정책을 함께 운영해야 한다. |
 | 짧게 실행되고 종료되는 작업 | Fargate 병행 후보 | 전용 Node를 계속 유지하지 않아도 된다. 다만 기존 Node의 여유 자원과 Pod별 Fargate 비용을 비교한다. |
 
 예를 들어 매일 정해진 시각에 실행 후 종료되는 집계·정산·일회성 후처리 작업은 Fargate Profile로 분리할 수 있다. 단순히 정기 작업이라는 이유만으로 선택하지 않고, 실행 시간·자원 요청량·기존 Node 여유 용량을 기준으로 판단한다.
@@ -501,7 +500,7 @@ V3의 주 CNI는 **Cilium + AWS ENI IPAM**으로 운영한다.
 
 Pod는 AWS ENI에서 받은 VPC Private IP를 사용한다. ALB가 Application Pod에 도달하는 Target 방식은 외부 Ingress 설계 단계에서 결정한다. Platform 팀은 Cilium 정책으로 Cluster 공통 Deny, Workload별 Allow, AI API의 RunPod 도메인 Egress 예외를 관리한다.
 
-Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외부 대상과 통신한다. 이 통신 경계를 먼저 정해야 필요한 연결만 허용할 수 있다.
+Worker Node에 분산된 API·AI·Worker Pod는 서로 다른 내부·외부 대상과 통신한다. 이 통신 경계를 먼저 정해야 필요한 연결만 허용할 수 있다.
 
 따라서 CNI 후보를 비교하기 전에, **어떤 Pod가 어디에 연결되고 무엇을 차단할지**를 정리한다.
 
@@ -511,7 +510,6 @@ Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외�
 | 구분 | Workload | 통신 설계에서 확인할 역할 |
 | --- | --- | --- |
 | 사용자 요청 | `resident-api`·`manager-api` | 사용자 요청을 처리하고 데이터 계층·비동기 작업으로 전달 |
-| 실시간 연결 | `sse-connection` | 사용자 브라우저의 SSE 연결을 유지하고 Redis 이벤트를 전달 |
 | 챗봇 비동기 처리 | AI 요청 Consumer | RabbitMQ의 Chat 요청 Queue를 소비해 AI 처리·응답 저장·실시간 이벤트 발행 |
 | 챗봇 메시지 Broker | RabbitMQ StatefulSet | Chat 요청 Queue를 보관하고 Consumer에 전달하며, Replica 간 Queue 상태를 동기화 |
 | AI 처리 | AI API·`embedding-service` | AI 요청 처리, GPU 벡터 생성, Qdrant·S3·RunPod 연동 |
@@ -526,22 +524,19 @@ Worker Node에 분산된 API·SSE·AI·Worker Pod는 서로 다른 내부·외�
 | --- | --- | --- |
 | Internet → ALB | `resident-api` | 입주민 API 요청 |
 | Internet → ALB | `manager-api` | 관리자 API 요청 |
-| 인증·온보딩 완료 사용자 브라우저 → ALB | `sse-connection` | 알림·AI 답변 이벤트 수신을 위한 SSE 연결 생성·유지 |
 
-외부 ALB는 API와 SSE Workload에만 요청을 전달한다. Worker, AI API, `embedding-service`, RabbitMQ는 외부 Ingress 대상이 아니다.
+외부 ALB는 API Workload에만 요청을 전달한다. Worker, AI API, `embedding-service`, RabbitMQ는 외부 Ingress 대상이 아니다.
 
 **Workload별 허용 통신**
 
 ```text
 사용자 브라우저 ── ALB ── resident-api · manager-api
-       │
-       └──── ALB ── sse-connection ◀── Redis Pub/Sub
 
 resident-api ── MySQL에 사용자 메시지 저장
      │
      └── Chat 요청 Queue ── AI 요청 Consumer ── AI API ── embedding-service
                                            │ AI 응답 수신 후
-                                           └── MySQL 응답 저장 · Redis Pub/Sub ── SSE
+                                           └── MySQL 응답 저장 · Redis Pub/Sub 이벤트 발행
 
 manager-api Scheduler ── MySQL 색인 Outbox ── AI API
 
@@ -552,13 +547,12 @@ Batch Job·CronJob ── 실행 목적에 필요한 MySQL·AI API 등
 | --- | --- | --- |
 | `resident-api` | MySQL·Redis·S3·RabbitMQ | 서비스 데이터·캐시·파일 처리, 챗봇 작업 발행 |
 | `manager-api` | MySQL·Redis·S3·AI API | 관리자 기능과 문서 등록, 색인 Outbox 처리 |
-| `sse-connection` | Redis·사용자 브라우저 | Redis Pub/Sub 구독, SSE 이벤트 전달 |
-| AI 요청 Consumer | RabbitMQ·AI API·MySQL·Redis | Chat 요청 소비, AI 처리 후 응답 저장·락 해제·SSE 이벤트 발행 |
+| AI 요청 Consumer | RabbitMQ·AI API·MySQL·Redis | Chat 요청 소비, AI 처리 후 응답 저장·락 해제·이벤트 발행 |
 | RabbitMQ StatefulSet | RabbitMQ Replica | Queue 상태 동기화·장애 시 Replica 복구 |
 | AI API | `embedding-service`·Qdrant·S3·RunPod | 벡터 생성·검색/저장, 원본 문서·생성형 모델 연동 |
 | Batch Job·CronJob | 작업별 MySQL·AI API 등 | 정기 집계·후처리 등 실행 목적에 필요한 통신 |
 
-AI 요청 Consumer는 AI 응답을 받은 뒤 MySQL에 응답을 저장하고 Redis 락을 해제한 뒤 Redis Pub/Sub 이벤트를 발행한다. `sse-connection`은 이 이벤트를 구독해 사용자 브라우저에 전달한다. AI 요청 Consumer는 Qdrant·RunPod에 직접 접근하지 않는다.
+AI 요청 Consumer는 AI 응답을 받은 뒤 MySQL에 응답을 저장하고 Redis 락을 해제한 뒤 Redis Pub/Sub 이벤트를 발행한다. AI 요청 Consumer는 Qdrant·RunPod에 직접 접근하지 않는다.
 
 </details>
 
@@ -571,7 +565,7 @@ AI 요청 Consumer는 AI 응답을 받은 뒤 MySQL에 응답을 저장하고 Re
 
 **외부 요청 진입 통제**
 
-인터넷에서 시작한 요청은 ALB를 통해 `resident-api`, `manager-api`, `sse-connection`에만 전달한다. AI API, `embedding-service`, RabbitMQ, `chat-consumer`는 외부 Ingress 대상으로 두지 않는다.
+인터넷에서 시작한 요청은 ALB를 통해 `resident-api`, `manager-api`에만 전달한다. AI API, `embedding-service`, RabbitMQ, `chat-consumer`는 외부 Ingress 대상으로 두지 않는다.
 
 **환경 Namespace 간 통제**
 
@@ -620,7 +614,7 @@ Backend·AI 팀은 운영 Cluster에 직접 접속해 정책을 수정하지 않
 | 공통 외부 Egress | Application Pod의 일반 Internet Egress 기본 차단 | 의도하지 않은 외부 의존성, 자격 증명·데이터 유출 경로, 임의 API 호출을 줄임 | Platform 공통 정책 |
 | AI 외부 호출 예외 | AI API만 `api.runpod.ai:443`으로 생성형 모델 요청 허용 | RunPod 호출은 AI API에 필요하지만, `resident-api`·Consumer 등 다른 Workload에는 해당 권한이 필요하지 않음 | AI 요구를 Platform 팀이 승인·반영 |
 | 데이터 계층 | Cluster 밖 MySQL·Qdrant·S3 접근을 역할별로 제한 | NetworkPolicy만으로는 충분하지 않으므로 Security Group·NAT·IAM을 함께 적용 | Platform·Application 책임 분리 |
-| Redis 내부 통신 | API·Consumer·SSE Pod에 필요한 Redis 포트 통신만 Allow | 락·Pub/Sub·Rate Limit 경로를 필요한 Workload로만 제한 | Platform 공통 정책 |
+| Redis 내부 통신 | API·Consumer Pod에 필요한 Redis 포트 통신만 Allow | 락·Pub/Sub·Rate Limit 경로를 필요한 Workload로만 제한 | Platform 공통 정책 |
 | Node 확장 | Karpenter가 CPU·GPU Node를 추가해도 같은 Pod IP·정책 기준을 자동 적용 | Node가 늘어날 때 예외 경로나 무정책 Pod가 생기지 않도록 함 | CNI·NodePool 공통 설정 |
 
 표의 내부 Workload 통신은 Kubernetes 표준 L3/L4 `NetworkPolicy`로 표현할 수 있다.
@@ -637,7 +631,7 @@ Amazon VPC CNI는 EKS의 기본 CNI다. Pod에 별도 Overlay 대역을 만들�
 | --- | --- | --- |
 | Pod IP | Node ENI의 Secondary IP 또는 Prefix IP를 Pod에 할당 | Pod가 VPC에서 라우팅 가능한 Private IP를 사용 |
 | Node 간 통신 | Pod IP를 목적지로 VPC 네트워크를 통해 전달 | 별도 Overlay·BGP 경로를 구성하지 않아도 다른 Node의 Pod와 통신 |
-| ALB 연결 | Ingress에서 Pod IP를 Target으로 등록할 수 있음 | 외부 ALB가 `resident-api`·`manager-api`·`sse-connection` Pod에 직접 전달하는 구성을 선택할 수 있음 |
+| ALB 연결 | Ingress에서 Pod IP를 Target으로 등록할 수 있음 | 외부 ALB가 `resident-api`·`manager-api` Pod에 직접 전달하는 구성을 선택할 수 있음 |
 | 정책 | EKS의 Kubernetes `NetworkPolicy` 적용 기능을 활성화하면 `aws-network-policy-agent`가 eBPF로 Label·Namespace·TCP/UDP 포트 기준 L3/L4 정책 적용 | API·Consumer·AI API·RabbitMQ 사이의 현재 통신 경계를 표현 가능 |
 | Node 추가 | 새 Node마다 `aws-node`가 Pod IP를 준비 | Karpenter가 CPU·GPU Node를 추가해도 같은 VPC IP·정책 기준을 적용 |
 
@@ -746,7 +740,7 @@ Cilium은 Amazon VPC CNI의 `aws-node`·`ipamd`를 함께 사용하지 않는다
 <details>
 <summary><h2>6. 외부 요청 진입과 라우팅 구조</h2></summary>
 
-앞에서는 Cluster 안 Pod의 통신 경계와 CNI를 정했다. 이제 Internet에서 들어오는 HTTP·HTTPS 요청을 어디에서 수신하고, API·SSE Workload까지 어떤 계층이 라우팅할지 결정한다.
+앞에서는 Cluster 안 Pod의 통신 경계와 CNI를 정했다. 이제 Internet에서 들어오는 HTTP·HTTPS 요청을 어디에서 수신하고, API Workload까지 어떤 계층이 라우팅할지 결정한다.
 
 **V3의 선택**
 
@@ -762,7 +756,7 @@ Cilium은 Amazon VPC CNI의 `aws-node`·`ipamd`를 함께 사용하지 않는다
 Ingress YAML → AWS Load Balancer Controller → ALB Listener·Host·Path Rule
 
 실제 요청 경로
-Internet → ALB → API·SSE Pod IP
+Internet → ALB → API Pod IP
 ```
 
 ALB는 외부 HTTP·HTTPS 라우팅과 Health Check를 맡고, Application은 사용자 인증·인가와 API 기능을 계속 처리한다. 아래에서는 이 구성을 선택한 근거를 정리한다.
@@ -774,9 +768,8 @@ ALB는 외부 HTTP·HTTPS 라우팅과 Health Check를 맡고, Application은 �
 
 | V3 외부 진입 요구 | 의미 |
 | --- | --- |
-| API·SSE 공개 | `resident-api`, `manager-api`, `sse-connection`만 Internet에서 접근 |
-| HTTP·HTTPS 라우팅 | Host·Path 기준으로 세 Workload 분기 |
-| SSE 연결 유지 | 장시간 HTTP 연결을 API 요청과 분리해 전달 |
+| API 공개 | `resident-api`, `manager-api`만 Internet에서 접근 |
+| HTTP·HTTPS 라우팅 | Host·Path 기준으로 두 Workload 분기 |
 | Application 책임 유지 | 사용자 인증·인가와 API 기능·버전 동작은 Application에서, 기능별 Rate Limit 상태·카운터는 Redis에서 처리 |
 | 내부 구성요소 비공개 | RabbitMQ·AI API·Embedding·Consumer는 Internet 요청 대상으로 노출하지 않음 |
 
@@ -791,7 +784,7 @@ ALB는 외부 HTTP·HTTPS 라우팅과 Health Check를 맡고, Application은 �
 
 | 외부 진입 구조 | 요청 경로 | 현재 판단 |
 | --- | --- | --- |
-| **ALB 직접 라우팅** | Internet → ALB → Application 대상 | Host·Path 분기·SSE 연결·Health Check를 충족. 기존 운영 경험도 있어 선택 |
+| **ALB 직접 라우팅** | Internet → ALB → Application 대상 | Host·Path 분기·Health Check를 충족. 기존 운영 경험도 있어 선택 |
 | NLB + NGINX·Traefik | Internet → NLB → 프록시 Pod → Application 대상 | NLB는 L4 전달만 담당하므로 별도 L7 프록시 운영이 필요 |
 | ALB + NGINX·Traefik | Internet → ALB → 프록시 Pod → Application 대상 | 현재 ALB가 충족하는 라우팅 외에 중앙 프록시 정책 요구가 없음 |
 | API Gateway + 내부 연결 | Internet → API Gateway → 내부 대상 | 외부 API 소비자별 API Key·Usage Plan·호출량 제한을 앞단에서 관리할 때 적합. 현재는 외부 소비자 정책 요구가 없어 제외 |
@@ -800,7 +793,7 @@ ALB는 다중 AZ에서 요청을 분산하고 Health Check 결과에 따라 비�
 
 > **결정**
 >
-> V3의 외부 HTTP·HTTPS 진입점은 AWS ALB로 한다. ALB에는 API·관리자 API·SSE의 Host·Path 라우팅과 Health Check를 맡기고, 사용자 인증·인가와 기능별 Rate Limit은 Application·Redis가 계속 책임진다. 별도 프록시 계층이나 API Gateway는 두지 않는다.
+> V3의 외부 HTTP·HTTPS 진입점은 AWS ALB로 한다. ALB에는 API·관리자 API의 Host·Path 라우팅과 Health Check를 맡기고, 사용자 인증·인가와 기능별 Rate Limit은 Application·Redis가 계속 책임진다. 별도 프록시 계층이나 API Gateway는 두지 않는다.
 
 </details>
 
@@ -830,11 +823,11 @@ Internet → ALB → Ready Pod IP
 | 분리 구조 | 공통 ALB 설정과 Route 규칙을 Ingress·Controller 설정으로 관리 | 공통 입구와 Route의 역할을 API 객체로 명시적으로 분리 |
 | 적합한 상황 | 하나의 운영 주체가 비교적 적은 외부 Route를 관리 | 여러 팀·Namespace가 공통 입구 아래에서 각자 Route를 관리하거나, 가중치 기반 트래픽 분할이 필요한 경우 |
 
-V3에서는 Platform 팀이 ALB와 외부 Route를 일원화해 관리한다. 현재 공개 Route도 `resident-api`, `manager-api`, `sse-connection` 세 개이며, 팀별 Route 직접 운영이나 가중치 기반 배포 요구는 없다. Ingress도 여러 객체로 분리하고 RBAC·GitOps 승인으로 변경 권한을 통제할 수 있으므로, Gateway API의 역할 분리 구조가 현재 필수는 아니다.
+V3에서는 Platform 팀이 ALB와 외부 Route를 일원화해 관리한다. 현재 공개 Route도 `resident-api`, `manager-api` 두 개이며, 팀별 Route 직접 운영이나 가중치 기반 배포 요구는 없다. Ingress도 여러 객체로 분리하고 RBAC·GitOps 승인으로 변경 권한을 통제할 수 있으므로, Gateway API의 역할 분리 구조가 현재 필수는 아니다.
 
 > **결정**
 >
-> V3는 `Ingress + AWS Load Balancer Controller`로 ALB 라우팅 규칙을 선언한다. `public-ingress`에서 API·관리자 API·SSE의 Host·Path → Service 규칙을 관리한다.
+> V3는 `Ingress + AWS Load Balancer Controller`로 ALB 라우팅 규칙을 선언한다. `public-ingress`에서 API·관리자 API의 Host·Path → Service 규칙을 관리한다.
 >
 > 향후 여러 Application 팀이 외부 Route를 독립적으로 운영하거나, 가중치 기반 트래픽 분할이 필요해지면 Gateway API 전환을 다시 검토한다. ALB가 Application Pod에 도달하는 Target 방식과 Service type은 다음 단계에서 결정한다.
 
@@ -855,7 +848,7 @@ Ingress 규칙이 ALB의 Host·Path 라우팅을 정한다면, Target 방식은 
 
 `ClusterIP`는 IP Target과 별개로 Cluster 내부 Service 통신에 사용한다. 외부 ALB 요청은 IP Target 방식으로 Ready Pod IP에 직접 전달한다.
 
-V3의 Cilium AWS ENI IPAM 구성에서는 Pod가 VPC Private IP를 사용하므로 두 방식 모두 구성할 수 있다. 다만 API·SSE Pod를 ALB Target Group에서 Ready Pod 단위로 관리하고, Worker Node의 NodePort를 추가로 열지 않기 위해 IP Target을 사용한다.
+V3의 Cilium AWS ENI IPAM 구성에서는 Pod가 VPC Private IP를 사용하므로 두 방식 모두 구성할 수 있다. 다만 API Pod를 ALB Target Group에서 Ready Pod 단위로 관리하고, Worker Node의 NodePort를 추가로 열지 않기 위해 IP Target을 사용한다.
 
 > **결정**
 >
@@ -1027,7 +1020,7 @@ V3 Namespace는 시스템·Platform·Application 영역으로 구분한다.
 | 영역 | Namespace | 용도 |
 | --- | --- | --- |
 | Kubernetes 기본 | `kube-system`, `kube-public`, `kube-node-lease` | EKS·Kubernetes 시스템 구성요소. Application 배포 대상이 아님 |
-| Application | `staging`, `prod` | 환경별 API·SSE·Consumer·AI·RabbitMQ Workload |
+| Application | `staging`, `prod` | 환경별 API·Consumer·AI·RabbitMQ Workload |
 | CNI | `cilium-system` | Cilium 구성요소 |
 | Node 확장 | `karpenter` | Karpenter 구성요소 |
 | GitOps | `argocd` | Argo CD 구성요소 |
@@ -1045,7 +1038,6 @@ Application Workload와 Service는 소문자 `<업무·기능>-<역할·용도>`
 | 역할 | 용도 | 이름 예시 |
 | --- | --- | --- |
 | `api` | HTTP 요청 처리 | `resident-api`, `manager-api`, `ai-api` |
-| `sse` | SSE 연결 유지 | `sse-connection` |
 | `consumer` | RabbitMQ 메시지 소비 | `chat-consumer` |
 | `worker` | 배치·백그라운드 작업 | `index-worker` |
 | `embedding` | GPU 임베딩 처리 | `embedding-service` |
@@ -1084,7 +1076,7 @@ app.kubernetes.io/component: api
 | Label | 역할 | 예시 |
 | --- | --- | --- |
 | `name` | 특정 Workload 선택 | `resident-api` |
-| `component` | 같은 역할의 Workload를 함께 선택 | `api`, `sse`, `consumer`, `worker`, `ai`, `embedding`, `broker` |
+| `component` | 같은 역할의 Workload를 함께 선택 | `api`, `consumer`, `worker`, `ai`, `embedding`, `broker` |
 
 Service는 `name` Label로 정확한 Pod를 선택한다. NetworkPolicy·관측 설정은 필요한 경우 `name`으로 개별 Workload를, `component`로 API·Consumer 같은 역할 단위를 선택한다. Deployment의 Selector와 Pod Template Label에는 같은 `name`·`component` 값을 사용한다.
 
@@ -1112,7 +1104,7 @@ Container와 Service의 Port에는 번호 대신 역할 이름을 함께 사용�
 
 | 용도 | Port 이름 |
 | --- | --- |
-| HTTP API·SSE | `http` |
+| HTTP API | `http` |
 | Metrics | `metrics` |
 | RabbitMQ 클라이언트 통신 | `amqp` |
 
@@ -1143,16 +1135,15 @@ ports:
 | 실행 유형 | Workload | 운영 시 중점 |
 | --- | --- | --- |
 | HTTP API | `resident-api`, `manager-api` | 사용자 요청 처리, MySQL·Redis·S3·RabbitMQ 연동 |
-| SSE 연결 | `sse-connection` | 장시간 사용자 연결 유지, Redis Pub/Sub 이벤트 전달 |
 | Queue Consumer | `chat-consumer` | RabbitMQ 메시지 소비, AI 응답 저장·이벤트 발행 |
 | 정기 작업 | Batch Job·CronJob | 실행 주기, 중복 실행, 실패 재처리 |
 | AI API | `ai-api` | AI 요청 처리, Qdrant·RunPod 연동 |
 | GPU 처리 | `embedding-service` | Embedding 모델 실행, GPU 사용 |
 | Stateful Broker | RabbitMQ | Chat 요청 Queue 저장·전달, Replica 동기화 |
-| Stateful Runtime | Redis | 채팅 락·SSE Pub/Sub·Rate Limit 처리 |
+| Stateful Runtime | Redis | 채팅 락·Pub/Sub·Rate Limit 처리 |
 | 관측 구성요소 | Metrics·Log·Dashboard 도구 | Cluster 내부 Stateful 운영 여부와 관리형 서비스 사용 여부 |
 
-HTTP API·SSE·AI API는 지속적으로 실행되는 Application Workload다. Consumer는 메시지를 처리하고, RabbitMQ와 Redis는 상태를 유지하는 Stateful Workload다. Batch는 필요할 때만 실행 후 종료된다. 이 구분을 기준으로 Pod 하나의 초기 자원값을 정한다.
+HTTP API·AI API는 지속적으로 실행되는 Application Workload다. Consumer는 메시지를 처리하고, RabbitMQ와 Redis는 상태를 유지하는 Stateful Workload다. Batch는 필요할 때만 실행 후 종료된다. 이 구분을 기준으로 Pod 하나의 초기 자원값을 정한다.
 
 </details>
 
@@ -1161,18 +1152,18 @@ HTTP API·SSE·AI API는 지속적으로 실행되는 Application Workload다. C
 
 각 Workload의 주 Application Container에 `requests`와 `limits`를 선언한다. `requests`는 Pod 배치에 필요한 최소 CPU·Memory·GPU이고, `limits`는 Container 하나가 사용할 수 있는 최대 자원이다.
 
-아래 값은 확정 사양이 아니다. 실제 부하 수치가 없으므로 V2의 API Task `1 vCPU / 2 GiB`를 출발점으로 두고, SSE의 장시간 연결, Consumer의 메시지 처리, AI API의 외부 응답 대기, RabbitMQ의 상태 유지처럼 Workload별 특성을 반영해 초기값을 정한다.
+아래 값은 확정 사양이 아니다. 실제 부하 수치가 없으므로 V2의 API Task `1 vCPU / 2 GiB`를 출발점으로 두고, Consumer의 메시지 처리, AI API의 외부 응답 대기, RabbitMQ의 상태 유지처럼 Workload별 특성을 반영해 초기값을 정한다.
 
 | Workload | 초기 `requests` | 초기 `limits` | 초기 판단 |
 | --- | --- | --- | --- |
 | `resident-api`, `manager-api` | CPU `500m`, Memory `1Gi` | CPU `1`, Memory `2Gi` | V2 API Task의 `1 vCPU / 2GiB`를 출발점으로 JVM API의 기동·일반 요청 처리 여유를 확보한다. |
-| `sse-connection` | CPU `100m`, Memory `256Mi` | CPU `500m`, Memory `512Mi` | CPU보다 동시 연결에 따른 Memory 증가량을 우선 확인한다. |
 | `chat-consumer` | CPU `250m`, Memory `512Mi` | CPU `1`, Memory `1Gi` | Queue 소비·응답 저장 작업의 초기 기준으로 둔다. |
 | `complaint-feedback-batch` | CPU `500m`, Memory `1Gi` | CPU `1`, Memory `2Gi` | 정기 실행 Pod이며 HTTP 요청을 받지 않으므로 V2 API Task 상한보다 낮은 요청량에서 시작한다. |
 | `ai-api` | CPU `500m`, Memory `1Gi` | CPU `2`, Memory `2Gi` | RunPod 대기와 Qdrant 연동을 수행하는 AI API의 초기 여유다. |
-| `embedding-service` | CPU `2`, Memory `4Gi`, GPU `1` | CPU `2`, Memory `4Gi`, GPU `1` | GPU 한 장을 전용으로 요청하는 시작값이며, 모델·Batch Size 확정 뒤 재측정한다. |
+| `embedding-service` (`staging`) | CPU `500m`, Memory `1Gi` | CPU `1`, Memory `2Gi` | GPU 없이 임베딩 기능·연동을 검증하는 시작값이다. CPU 처리 시간과 Memory 사용량을 확인해 조정한다. |
+| `embedding-service` (`prod`) | CPU `2`, Memory `4Gi`, GPU `1` | CPU `2`, Memory `4Gi`, GPU `1` | GPU 한 장을 전용으로 요청하는 시작값이며, 모델·Batch Size 확정 뒤 재측정한다. |
 | RabbitMQ Replica | CPU `1`, Memory `2Gi` | CPU `1`, Memory `2Gi` | Quorum Queue 상태를 유지하는 전용 Workload로, Node 자원 부족 시 축출되지 않도록 동일하게 선언한다. |
-| `prod` Redis | CPU `1`, Memory `1Gi` | CPU `1`, Memory `1Gi` | 채팅 락·SSE Pub/Sub이 Node 자원 압박으로 중단되지 않도록 고정 확보한다. |
+| `prod` Redis | CPU `1`, Memory `1Gi` | CPU `1`, Memory `1Gi` | 채팅 락·Pub/Sub이 Node 자원 압박으로 중단되지 않도록 고정 확보한다. |
 | `staging` Redis | CPU `100m`, Memory `256Mi` | CPU `500m`, Memory `512Mi` | 검증 환경의 단일 Redis 시작값이다. 실제 사용량을 확인해 조정한다. |
 
 GPU는 `nvidia.com/gpu: 1`처럼 `requests`와 `limits`에 동일하게 선언한다. GPU의 실제 Memory 사용량, CPU·Memory 값은 Embedding 모델과 Batch Size가 확정된 뒤 GPU 부하 테스트로 조정한다.
@@ -1183,8 +1174,8 @@ QoS Class는 별도로 지정하지 않고, CPU·Memory `requests`와 `limits` �
 
 | QoS | 대상 | 적용 이유 |
 | --- | --- | --- |
-| `Guaranteed` | RabbitMQ, `embedding-service`, `prod` Redis | Queue 복제 상태·GPU 모델·채팅 락과 SSE Pub/Sub은 중단·축출 비용이 크다. 필요한 자원을 고정 확보한다. |
-| `Burstable` | API·SSE·Consumer·Batch·AI API, `staging` Redis | 평시 필요량만 예약하고 필요할 때 limit까지 사용할 수 있게 한다. API·SSE는 HPA로 확장하고, Consumer·Batch는 각 실행 기준에 따라 운영한다. |
+| `Guaranteed` | RabbitMQ, `prod` `embedding-service`, `prod` Redis | Queue 복제 상태·GPU 모델·채팅 락과 Pub/Sub은 중단·축출 비용이 크다. 필요한 자원을 고정 확보한다. |
+| `Burstable` | API·Consumer·Batch·AI API, `staging` Redis·`embedding-service` | 평시 필요량만 예약하고 필요할 때 limit까지 사용할 수 있게 한다. API는 HPA로 확장하고, Consumer·Batch는 각 실행 기준에 따라 운영한다. |
 | 사용하지 않음 | `BestEffort` Pod | 자원을 선언하지 않은 Pod는 Node 압박 시 우선 축출될 수 있으므로 사용하지 않는다. |
 
 V3 배포 후에는 Workload별 CPU·Memory 사용량, 지연, 오류·재시작 수를 측정해 `requests`와 `limits`를 조정한다. 따라서 현재 값은 배치와 초기 운영을 위한 기준선이며, 부하 테스트 결과로 더 정확한 값으로 갱신한다.
@@ -1214,12 +1205,12 @@ Namespace만 나누면 `staging` Pod와 `prod` Pod가 같은 Worker Node의 자�
 Worker Node 구성
 
 prod
-└─ prod-general     API · SSE · Consumer · AI API · RabbitMQ 3 Replica · Redis
+└─ prod-general     API · Consumer · AI API · RabbitMQ 3 Replica · Redis
                      └─ 기본: Managed Node Group 3대 / 확장: prod Karpenter NodePool
                         RabbitMQ Replica는 서로 다른 Node에 하나씩 배치
 
 staging
-└─ staging-general  staging API · SSE · Consumer · AI API · RabbitMQ 1 Replica · Redis
+└─ staging-general  staging API · Consumer · AI API · CPU Embedding · RabbitMQ 1 Replica · Redis
                      └─ 기본: 작은 Managed Node Group / 확장: staging Karpenter NodePool
 
 공용
@@ -1229,28 +1220,26 @@ staging
                      └─ GPU Pod가 Pending일 때 Karpenter GPU NodePool이 Node 생성
 ```
 
-- `prod`와 `staging`의 일반 Node를 나누어, staging 배포·테스트가 prod API·SSE의 자원을 사용하지 못하게 한다.
+- `prod`와 `staging`의 일반 Node를 나누어, staging 배포·테스트가 prod API의 자원을 사용하지 못하게 한다.
 - 관측과 GPU는 두 환경이 함께 사용한다. 특히 GPU는 환경별로 상시 Node를 두지 않고 필요할 때만 생성한다.
 
 </details>
 
 <details>
-<summary><strong>10.2. API·SSE 실행·확장 기준</strong></summary>
+<summary><strong>10.2. API 실행·확장 기준</strong></summary>
 
-`resident-api`·`manager-api`·`sse-connection`은 Internet 요청을 받으므로 기본 Replica를 유지한다. 아래는 `prod`의 검증 전 초기 HPA 설정이다.
+`resident-api`·`manager-api`는 Internet 요청을 받으므로 기본 Replica를 유지한다. 아래는 `prod`의 검증 전 초기 HPA 설정이다.
 
 | Workload | 최소 Replica | 초기 최대 Replica | 확장 기준 |
 | --- | --- | --- | --- |
 | `resident-api` | 2 | 8 | CPU 평균 사용률 70% |
 | `manager-api` | 2 | 12 | CPU 평균 사용률 70% |
-| `sse-connection` | 3 | 12 | Pod당 활성 SSE 연결 1,000개 |
 
-V2 Backend 75 RPS 시험과 V3 사건 피크 900 RPS 가정, V2 SSE의 Task당 약 1,150개 연결 검증 기준을 출발점으로 잡은 초기 상한이다. SSE 12 Replica는 초기 운영·검증 상한이며, V3의 사건 시 3만 연결 수용 여부는 부하 테스트 뒤 Pod당 연결 기준과 함께 다시 정한다. HPA 축소 안정화 구간은 5분으로 둔다.
+V2 Backend 75 RPS 시험과 V3 사건 피크 900 RPS 가정을 출발점으로 잡은 초기 상한이다. HPA 축소 안정화 구간은 5분으로 둔다.
 
 - API는 요청 처리량과 직접 연결되는 CPU 평균 사용률을 기준으로 확장한다.
-- SSE는 연결 수가 Memory·Socket·Heartbeat 부하를 더 직접적으로 나타내므로 활성 연결 수를 기준으로 확장한다. Memory·CPU·파일 디스크립터는 경보·부하 테스트 지표로 확인한다.
 
-#### API·SSE 공통 운영값
+#### API 공통 운영값
 
 ```text
 분산        Node·AZ 분산 · maxSkew 1 · ScheduleAnyway
@@ -1320,7 +1309,7 @@ Queue 최대 길이 110건과 요청 대기 한도 160초를 기준으로, 한�
 <details>
 <summary><strong>10.4. AI API·GPU 실행 기준</strong></summary>
 
-AI API는 RunPod·Qdrant와 통신하고, `embedding-service`는 GPU에서 벡터를 생성한다. 두 Workload는 외부 HTTP 요청 수보다 AI 처리 동시성·GPU 모델 자원이 먼저 제약이 되므로, API·SSE와 다른 기준으로 운영한다.
+AI API는 RunPod·Qdrant와 통신하고, `embedding-service`는 벡터를 생성한다. `staging`은 GPU 없이 기능·연동을 검증하고, `prod`는 GPU NodePool에서 실제 처리 성능을 확보한다.
 
 #### `ai-api`
 
@@ -1342,11 +1331,19 @@ Chat AI 요청은 전체 동시 호출 8건 안에서 AI API로 전달된다. AI
 #### `embedding-service`
 
 ```text
-평상시 실행       Deployment 1 Replica
-배치              GPU NodePool만 선택 · GPU 1개 요청
-확장              초기 HPA 미적용
-Node 생성          GPU Pod가 Pending이면 Karpenter가 GPU Node 생성
-Rolling Update    maxSurge: 0 · maxUnavailable: 1
+staging
+  평상시 실행     Deployment 1 Replica
+  배치            staging-general Node · GPU 요청 없음
+  실행 모드       CPU
+  확장            초기 HPA 미적용
+
+prod
+  평상시 실행     Deployment 1 Replica
+  배치            GPU NodePool만 선택 · GPU 1개 요청
+  실행 모드       GPU
+  확장            초기 HPA 미적용
+  Node 생성       GPU Pod가 Pending이면 Karpenter가 GPU Node 생성
+  Rolling Update  maxSurge: 0 · maxUnavailable: 1
 
 종료 유예          terminationGracePeriodSeconds: 120
 Startup           /health · 10초 간격 · 5초 Timeout · 30회 실패까지 대기
@@ -1354,7 +1351,7 @@ Readiness         /health · 10초 간격 · 5초 Timeout · 3회 실패 시 요
 Liveness          /health · 30초 간격 · 5초 Timeout · 3회 실패 시 재시작
 ```
 
-`embedding-service`를 1 Replica로 유지하므로 GPU Node도 평소에는 1대 실행된다. 현재 G 계열 On-Demand 할당량은 4 vCPU이므로 GPU Node도 최대 1대만 생성한다. 업데이트는 기존 Pod를 종료한 뒤 새 Pod를 생성하는 방식으로 진행한다. Karpenter는 GPU Node를 필요할 때 생성하거나 장애 뒤 교체하지만, 실행 중인 GPU Pod를 자동으로 0개로 줄이지 않는다. 모델·GPU 사용률·처리 시간을 측정한 뒤 GPU 사양과 Replica 확장 기준을 정한다.
+두 환경은 같은 Chart를 사용하고, 환경별 values에서 GPU 요청·Node 선택 조건·실행 모드만 다르게 둔다. `staging` CPU 실행 결과는 기능 검증 기준이며, 실제 GPU 처리량 판단에는 사용하지 않는다. `prod`는 1 Replica이므로 GPU Node도 평소에는 1대 실행된다. 현재 G 계열 On-Demand 할당량은 4 vCPU이므로 GPU Node도 최대 1대만 생성한다. 모델·GPU 사용률·처리 시간을 측정한 뒤 GPU 사양과 Replica 확장 기준을 정한다.
 
 </details>
 
@@ -1388,7 +1385,7 @@ RabbitMQ와 관측 데이터는 Pod가 교체되어도 유지되어야 한다. �
 
 #### Redis
 
-Redis는 `prod`·`staging` Namespace에 각각 배포해 환경의 락·SSE Pub/Sub·Rate Limit 상태가 섞이지 않게 한다.
+Redis는 `prod`·`staging` Namespace에 각각 배포해 환경의 락·Pub/Sub·Rate Limit 상태가 섞이지 않게 한다.
 
 | 항목 | 초기 기준 |
 | --- | --- |
@@ -1396,12 +1393,12 @@ Redis는 `prod`·`staging` Namespace에 각각 배포해 환경의 락·SSE Pub/
 | 자원 | `prod`: CPU `1` · Memory `1Gi` Guaranteed / `staging`: CPU `100m` · Memory `256Mi` request, CPU `500m` · Memory `512Mi` limit |
 | 저장소 | PVC 없이 메모리 상태로 시작. 재시작 뒤 최종 답변·처리 상태는 MySQL 기준으로 확인 |
 | Service | `redis-headless`는 StatefulSet Pod 주소용, `redis` ClusterIP는 Application 접속·Prometheus 수집용 (`6379`, `9121`) |
-| 접근 허용 | `resident-api`, `manager-api`, `chat-consumer`, `sse-connection`만 TCP `6379` 허용 |
+| 접근 허용 | `resident-api`, `manager-api`, `chat-consumer`만 TCP `6379` 허용 |
 | 상태 확인 | `redis-cli ping`: Startup 5초 간격·최대 60초, Readiness 5초 간격·3회 실패 시 제외, Liveness 10초 간격·3회 실패 시 재시작 |
 | 관측 | `redis-exporter`의 `9121` 포트를 Prometheus가 수집 |
 | 계획 중단·업데이트 | PDB 없음 · StatefulSet RollingUpdate · 종료 유예 30초 |
 
-Redis 중단 때문에 Application Pod 전체를 재시작하거나 Ready 제외하지 않는다. Redis가 필요한 요청만 실패 처리·재시도하고, SSE 연결은 브라우저 재연결 뒤 MySQL의 최종 결과를 다시 조회한다.
+Redis 중단 때문에 Application Pod 전체를 재시작하거나 Ready 제외하지 않는다. Redis가 필요한 요청만 실패 처리·재시도하고, 최종 처리 상태는 MySQL에서 다시 조회한다.
 
 초기 Redis는 단일 Pod 중단을 수용한다. Replica·Sentinel 기반 장애 조치, 영속화 방식과 PVC 사용 여부는 실제 사용량과 장애 영향 확인 뒤 운영 고도화 항목으로 결정한다.
 
@@ -1430,30 +1427,29 @@ Prometheus는 최근 자원 사용량·지연·Queue 상태를 조회하는 용�
 | --- | --- | --- | ---: | ---: | --- | --- |
 | `resident-api` | CPU `500m` · Memory `1Gi` | CPU `1` · Memory `2Gi` | 2 | 8 | CPU `1` · Memory `2Gi` | CPU `4` · Memory `8Gi` |
 | `manager-api` | CPU `500m` · Memory `1Gi` | CPU `1` · Memory `2Gi` | 2 | 12 | CPU `1` · Memory `2Gi` | CPU `6` · Memory `12Gi` |
-| `sse-connection` | CPU `100m` · Memory `256Mi` | CPU `500m` · Memory `512Mi` | 3 | 12 | CPU `300m` · Memory `768Mi` | CPU `1.2` · Memory `3Gi` |
 | `chat-consumer` | CPU `250m` · Memory `512Mi` | CPU `1` · Memory `1Gi` | 1 | 1 | CPU `250m` · Memory `512Mi` | 동일 |
 | `ai-api` | CPU `500m` · Memory `1Gi` | CPU `2` · Memory `2Gi` | 2 | 2 | CPU `1` · Memory `2Gi` | 동일 |
 | RabbitMQ | CPU `1` · Memory `2Gi` | CPU `1` · Memory `2Gi` | 3 | 3 | CPU `3` · Memory `6Gi` | 동일 |
 | `complaint-feedback-batch` | CPU `500m` · Memory `1Gi` | CPU `1` · Memory `2Gi` | 0 | 1 | - | CPU `500m` · Memory `1Gi` |
 | Redis | CPU `1` · Memory `1Gi` | CPU `1` · Memory `1Gi` | 1 | 1 | CPU `1` · Memory `1Gi` | 동일 |
-| **합계** |  |  |  |  | **CPU `7.55` · Memory `14.28Gi`** | **CPU `16.95` · Memory `33.5Gi`** |
+| **합계** |  |  |  |  | **CPU `7.25` · Memory `13.53Gi`** | **CPU `15.75` · Memory `30.5Gi`** |
 
-`embedding-service`는 GPU NodePool을 사용하므로 일반 Workload 합계에서 제외한다.
+`prod` `embedding-service`는 GPU NodePool을 사용하므로 일반 Workload 합계에서 제외한다.
 
 #### `staging` 일반 Workload 요청량
 
-`staging`은 고가용성 환경이 아니므로 API·SSE·Consumer·AI API·RabbitMQ를 각각 1 Pod씩 실행하며, 초기에는 HPA를 적용하지 않는다.
+`staging`은 고가용성 환경이 아니므로 API·Consumer·AI API·CPU Embedding·RabbitMQ를 각각 1 Pod씩 실행하며, 초기에는 HPA를 적용하지 않는다.
 
 | Workload | Replica | `requests` 합계 |
 | --- | ---: | --- |
 | `resident-api` | 1 | CPU `500m` · Memory `1Gi` |
 | `manager-api` | 1 | CPU `500m` · Memory `1Gi` |
-| `sse-connection` | 1 | CPU `100m` · Memory `256Mi` |
 | `chat-consumer` | 1 | CPU `250m` · Memory `512Mi` |
 | `ai-api` | 1 | CPU `500m` · Memory `1Gi` |
+| `embedding-service` | 1 | CPU `500m` · Memory `1Gi` |
 | RabbitMQ | 1 | CPU `1` · Memory `2Gi` |
 | Redis | 1 | CPU `100m` · Memory `256Mi` |
-| **합계** |  | **CPU `2.95` · Memory `6Gi`** |
+| **합계** |  | **CPU `3.35` · Memory `6.75Gi`** |
 
 #### NodePool 용량
 
@@ -1462,7 +1458,7 @@ Prometheus는 최근 자원 사용량·지연·Queue 상태를 조회하는 용�
 | `prod-general` | `t3a.xlarge` Standard 3대 · 명목 CPU `12` / Memory `48Gi` | Karpenter x86 `m/c` 계열 On-Demand · 최대 CPU `16` / Memory `64Gi` | `prod` 일반 Workload |
 | `staging-general` | `t3a.xlarge` Standard 1대 · 명목 CPU `4` / Memory `16Gi` | Karpenter x86 `m/c` 계열 On-Demand · 최대 CPU `8` / Memory `32Gi` | `staging` 일반 Workload·부하 테스트 |
 | `observability` | `t3a.medium` Standard 1대 · CPU `2` / Memory `4Gi` | 필요 시 상위 사양 검토 | Prometheus·Loki·Grafana |
-| `gpu` | Karpenter `g4dn.xlarge` 최대 1대 · CPU `4` / Memory `16Gi` / T4 GPU 1장 | - | `embedding-service` |
+| `gpu` | Karpenter `g4dn.xlarge` 최대 1대 · CPU `4` / Memory `16Gi` / T4 GPU 1장 | - | `prod` `embedding-service` |
 
 `prod` 평상시 요청량은 기본 MNG의 명목 용량 안에 들어가고, HPA 최대와 Batch가 겹치는 구간은 Karpenter가 추가 Node로 수용한다. Kubernetes는 Node의 명목 CPU를 기준으로 Pod를 배치한다. 다만 `t3a.xlarge` Standard 3대의 지속 CPU 기준선 합계는 CPU `4.8`이므로, 실제 CPU 사용량과 CPU Credit을 확인해 지속 소진 시 기본 MNG를 고정 성능 인스턴스로 변경한다.
 
@@ -1470,12 +1466,12 @@ Prometheus는 최근 자원 사용량·지연·Queue 상태를 조회하는 용�
 
 | 대상 | Node 선택 | 분산·보호 기준 |
 | --- | --- | --- |
-| `prod` API·SSE·Consumer·AI API·RabbitMQ·Redis | `environment=prod`, `role=general` Label이 있는 Node | 기본 MNG와 Karpenter Node 모두 허용 |
-| `staging` 일반 Workload·Redis | `environment=staging`, `role=general` Label이 있는 Node | 기본 MNG와 Karpenter Node 모두 허용 |
-| Replica가 2개 이상인 `prod` API·SSE·AI API | `prod-general` | `topologySpreadConstraints`로 Node·AZ에 최대한 분산 |
+| `prod` API·Consumer·AI API·RabbitMQ·Redis | `environment=prod`, `role=general` Label이 있는 Node | 기본 MNG와 Karpenter Node 모두 허용 |
+| `staging` 일반 Workload·CPU `embedding-service`·Redis | `environment=staging`, `role=general` Label이 있는 Node | 기본 MNG와 Karpenter Node 모두 허용 |
+| Replica가 2개 이상인 `prod` API·AI API | `prod-general` | `topologySpreadConstraints`로 Node·AZ에 최대한 분산 |
 | RabbitMQ 3 Replica | `prod-general` | `podAntiAffinity`로 서로 다른 Node에 하나씩 배치 |
 | Prometheus·Loki·Grafana | `role=observability` Label이 있는 Node | `observability` Taint를 허용한 Pod만 배치 |
-| `embedding-service` | `role=gpu` Label이 있는 Node | GPU `1` 요청, `gpu` Taint를 허용한 Pod만 배치 |
+| `prod` `embedding-service` | `role=gpu` Label이 있는 Node | GPU `1` 요청, `gpu` Taint를 허용한 Pod만 배치 |
 
 환경 분리는 Node Label과 `nodeSelector`로 적용한다. 관측·GPU처럼 일반 Pod가 들어가면 안 되는 전용 Node에는 `NoSchedule` Taint와 해당 Workload의 `toleration`을 함께 적용한다. Cilium과 같은 Node 공통 DaemonSet은 모든 Node 영역에 실행할 수 있도록 예외를 둔다.
 
@@ -1491,14 +1487,13 @@ Prometheus는 최근 자원 사용량·지연·Queue 상태를 조회하는 용�
 
 앞 절에서 정한 네트워크, 외부 요청 경로, Workload 실행 단위, Node 배치와 외부 데이터 계층의 관계를 한 그림으로 정리한다.
 
-<img width="1600" alt="V3 Kubernetes Architecture" src="https://github.com/user-attachments/assets/b3309626-2e8b-4d17-90a6-9c4a86343861" />
+<img width="878" height="487" alt="V3 Kubernetes Architecture" src="https://github.com/user-attachments/assets/b4b92bd5-4862-48af-9361-caa8da160467" />
 
 | 구분 | 구조 요약 |
 | --- | --- |
 | 외부 요청 | Browser → ALB → Ingress → `ClusterIP` Service → Ready Pod IP로 전달한다. |
-| 비동기 AI 요청 | `resident-api` → RabbitMQ → `chat-consumer` → `ai-api` → RunPod 흐름으로 처리하고, 결과는 MySQL·Redis Pub/Sub을 거쳐 SSE로 전달한다. |
+| 비동기 AI 요청 | `resident-api` → RabbitMQ → `chat-consumer` → `ai-api` → RunPod 흐름으로 처리하고, 결과는 MySQL·Redis Pub/Sub에 반영한다. |
 | 실행 환경 | `prod`는 일반 Managed Node Group 3대를 기본 용량으로 두고, `staging`은 1대로 운영한다. 자원이 부족하면 각 환경의 Karpenter NodePool이 추가 Node를 생성한다. |
-| 데이터·관측 | MySQL·Qdrant·S3는 Cluster 밖에서 운영한다. RabbitMQ·Prometheus는 EBS PVC를 사용하고, Loki 로그는 S3에 저장한다. |
 
 Pod 사이 화살표는 **대표 Replica의 통신 흐름**이다. 같은 Workload의 다른 Replica도 동일한 Service·외부 대상과 통신할 수 있으며, 특정 Replica에 역할이 고정되는 구조는 아니다.
 
@@ -1520,7 +1515,7 @@ Pod 사이 화살표는 **대표 Replica의 통신 흐름**이다. 같은 Worklo
 | 구분 | `staging` | `prod` |
 | --- | --- | --- |
 | Namespace | `staging` | `prod` |
-| Replica·HPA | 각 Workload 기본 1개 · 초기 HPA 미적용 | API·SSE는 기본 Replica와 HPA 적용, Consumer·AI API·RabbitMQ·Redis는 앞 절의 고정 기준 적용 |
+| Replica·HPA | 각 Workload 기본 1개 · 초기 HPA 미적용 | API는 기본 Replica와 HPA 적용, Consumer·AI API·RabbitMQ·Redis는 앞 절의 고정 기준 적용 |
 | 자원·Node 배치 | 검증용 requests·limits · `staging-general` 선택 | 운영 기준 requests·limits · `prod-general`, 관측·GPU NodePool 조건 적용 |
 | 이미지 Tag | 검증 대상 불변 Tag | 검증·승인된 불변 Tag |
 | Ingress | `staging-api.zipsai.co.kr` Host·ALB 규칙 적용 | `api.zipsai.co.kr` Host·ALB 규칙 적용 |
@@ -1535,7 +1530,7 @@ Pod 사이 화살표는 **대표 Replica의 통신 흐름**이다. 같은 Worklo
 
 | 방식 | 구성 방식 | 장점 | V3 기준 한계·판단 |
 | --- | --- | --- | --- |
-| Plain YAML | Workload·환경마다 Deployment·Service·HPA YAML을 각각 작성 | 도구와 문법이 가장 단순 | `staging`·`prod`와 API·SSE·Consumer별로 공통 YAML이 빠르게 중복됨 |
+| Plain YAML | Workload·환경마다 Deployment·Service·HPA YAML을 각각 작성 | 도구와 문법이 가장 단순 | `staging`·`prod`와 API·Consumer별로 공통 YAML이 빠르게 중복됨 |
 | Kustomize | 공통 Base YAML에 환경별 Overlay·Patch 적용 | Kubernetes 기본 도구로 단순한 환경별 차이를 표현하기 좋음 | Workload별 Command·Ingress·HPA·Node 조건처럼 값의 종류가 늘면 Patch 파일이 많아짐 |
 | Helm | 공통 Template에 Workload·환경별 values를 넣어 렌더링 | 공통 구조와 개별 값을 분리하고, 공식 Add-on Chart도 같은 방식으로 관리 가능 | Template 조건문을 과도하게 늘리면 Chart 자체가 이해하기 어려워짐 |
 
@@ -1561,7 +1556,7 @@ Helm Chart를 선택했더라도 모든 YAML을 Cloud·Platform 레포에서 관
 | Application 팀 | 자기 Workload의 Helm Chart·환경별 values·Image Tag |
 | Cloud·Platform 팀 | Cilium·ALB Controller·EBS CSI·관측 Add-on, Namespace·RBAC·Cluster 공통 정책 |
 
-`resident-api`·`manager-api`·`sse-connection`·`chat-consumer`의 Chart와 values는 Backend 레포에서 Workload별로 관리한다. `ai-api`·`embedding-service`의 Chart와 values는 별도 AI 레포에서 관리한다.
+`resident-api`·`manager-api`·`chat-consumer`의 Chart와 values는 Backend 레포에서 Workload별로 관리한다. `ai-api`·`embedding-service`의 Chart와 values는 별도 AI 레포에서 관리한다.
 
 Application Chart에는 Deployment·Service·HPA·Ingress와 해당 Workload의 `ExternalSecret`처럼 자기 Workload를 실행하기 위한 리소스만 둔다. Namespace, RBAC, Cilium 공통 차단 정책과 Add-on은 Application Chart에 포함하지 않는다.
 
@@ -1582,19 +1577,17 @@ Application Chart에는 Deployment·Service·HPA·Ingress와 해당 Workload의 
 backend-repo/
 └── deploy/helm/
     ├── charts/
-    │   ├── backend-workload/          # API·SSE·Consumer가 재사용하는 Deployment Chart
+    │   ├── backend-workload/          # API·Consumer가 재사용하는 Deployment Chart
     │   └── complaint-feedback-batch/  # CronJob 전용 Chart
     └── values/
         ├── staging/
         │   ├── resident-api.yaml
         │   ├── manager-api.yaml
-        │   ├── sse-connection.yaml
         │   ├── chat-consumer.yaml
         │   └── complaint-feedback-batch.yaml
         └── prod/
             ├── resident-api.yaml
             ├── manager-api.yaml
-            ├── sse-connection.yaml
             ├── chat-consumer.yaml
             └── complaint-feedback-batch.yaml
 ```
@@ -1608,7 +1601,7 @@ ai-repo/
 └── deploy/helm/
     ├── charts/
     │   ├── ai-api/                    # 일반 CPU Deployment
-    │   └── embedding-service/         # GPU·전용 Node 조건을 가진 Deployment
+    │   └── embedding-service/         # 환경별 CPU·GPU Node 조건을 가진 Deployment
     └── values/
         ├── staging/
         │   ├── ai-api.yaml
@@ -1646,13 +1639,12 @@ cloud-repo/
     │   ├── staging/
     │   │   ├── resident-api.yaml       # Backend 레포 Chart·staging values → staging Namespace
     │   │   ├── manager-api.yaml
-    │   │   ├── sse-connection.yaml
     │   │   ├── chat-consumer.yaml
-    │   │   └── ai-api.yaml             # AI 레포 Chart·staging values → staging Namespace
+    │   │   ├── ai-api.yaml             # AI 레포 Chart·staging values → staging Namespace
+    │   │   └── embedding-service.yaml  # AI 레포 CPU values → staging Namespace
     │   └── prod/
     │       ├── resident-api.yaml       # Backend 레포 Chart·prod values → prod Namespace
     │       ├── manager-api.yaml
-    │       ├── sse-connection.yaml
     │       ├── chat-consumer.yaml
     │       ├── complaint-feedback-batch.yaml
     │       ├── ai-api.yaml             # AI 레포 Chart·prod values → prod Namespace
@@ -1742,7 +1734,7 @@ CI가 staging values의 Image Tag 변경 PR 생성
         ↓
 staging PR 병합 · staging 자동 Sync
         ↓
-기본 API·SSE 동작 확인
+기본 API 동작 확인
         ↓
 같은 Tag를 main의 prod values에 반영하는 PR
         ↓
