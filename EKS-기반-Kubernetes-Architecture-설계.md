@@ -22,7 +22,7 @@ V3의 목표는 V2의 AWS 기반 구성요소를 모두 Kubernetes 안으로 옮
 | --- | --- |
 | VPC | 기존 V2 VPC를 재사용한다. `/16` CIDR을 사용하므로 EKS Node와 Pod를 수용할 IP 공간은 충분하다고 본다. |
 | MySQL | Kubernetes Pod로 이전하지 않고 기존 Cluster 밖의 데이터 계층으로 유지한다. 이미 구축한 MySQL 운영 구조를 EKS 안으로 다시 옮겨 복제·백업·복구 책임을 늘리지 않는다. |
-| Redis | V2에서 직접 EC2 Instance로 운영한 구성을 유지한다. |
+| Redis | 채팅 처리의 분산 락·SSE Pub/Sub·Rate Limit에 사용하므로 `prod`·`staging` Namespace에 각각 Redis StatefulSet 1 Pod를 배포한다. 초기에는 단일 Pod 중단을 수용하고, Replica·Sentinel 등 고가용성 구성은 운영 고도화 단계에서 결정한다. |
 | RabbitMQ | 챗봇 비동기 요청을 보관하는 EKS 내부 Stateful Workload로 운영한다. |
 | S3 | Cluster 밖 AWS 서비스로 유지한다. |
 | Qdrant | Stateful 데이터 계층이므로 Kubernetes Pod로 이전하지 않고 Cluster 밖에 분리한다. 저장소·백업·복구 방식은 MySQL과 함께 데이터 계층 설계에서 다룬다. |
@@ -88,7 +88,8 @@ V2에서는 비용과 운영 범위를 고려해 AZ 전체 중단을 수용하�
 | NAT Gateway | RunPod 생성형 모델 호출이 해당 AZ의 NAT에 의존하면 통신 중단 | 각 AZ의 Public Subnet에 하나씩 배치 |
 | S3 | AWS 리전 관리형 서비스 | 별도 AZ 복제 대상이 아님 |
 | RabbitMQ | 챗봇 요청 유실·처리 지연 영향 | EKS 내 Stateful Workload로 운영하며, Replica·EBS·AZ 분산·복구 기준은 MQ 상세 설계에서 결정 |
-| Redis·Qdrant | Stateful 데이터 계층 장애 영향 | Kubernetes와 분리하고, 가용성·복제·백업·복구는 데이터 계층 설계에서 별도 결정 |
+| Redis | 채팅 락·SSE 이벤트·Rate Limit 중단 영향 | 환경별 StatefulSet 1 Pod로 EKS 내부에 배포한다. 초기에는 짧은 중단을 수용하고, 장애 영향과 사용량을 바탕으로 고가용성 구성을 결정 |
+| Qdrant | Stateful 데이터 계층 장애 영향 | Kubernetes와 분리하고, 가용성·복제·백업·복구는 데이터 계층 설계에서 별도 결정 |
 | MySQL | 데이터 계층 장애 영향은 별도 판단 필요 | 데이터 계층 설계에서 별도로 결정 |
 
 외부 사용자는 ALB에만 접근하며, Worker Node와 Pod는 Private Subnet에서 실행한다. 평상시 ALB는 두 AZ의 정상 Pod에 요청을 분산하고, 한 AZ 장애 시 남은 AZ의 Pod로만 요청을 전달한다. 필요한 Pod 수·Node 여유 용량은 이후 자원·확장 설계에서 결정한다.
@@ -430,7 +431,7 @@ Fargate 내부 kubelet·kube-proxy·containerd 운영 Memory 추가
 | --- | --- | --- |
 | Node 기능 | SSH·SSM, Privileged Container, `HostNetwork`, `HostPort` 사용 불가 | Host 수준 보안·관측·디버깅 도구가 필요한가 |
 | DaemonSet | 사용자 DaemonSet 실행 불가 | Node Exporter, 보안 Agent, 자체 Log Agent 등을 Node마다 배포할 수 없음 |
-| 저장소 | EBS Volume 연결 불가. 임시 저장소 또는 EFS Static Volume 사용 | MySQL·Redis·Qdrant·S3는 Cluster 밖에 있으므로 API 실행에는 직접 제약이 적다. EBS가 필요한 RabbitMQ StatefulSet은 Fargate 대상이 될 수 없다. |
+| 저장소 | EBS Volume 연결 불가. 임시 저장소 또는 EFS Static Volume 사용 | MySQL·Qdrant·S3는 Cluster 밖에 있으므로 API 실행에는 직접 제약이 적다. EBS가 필요한 RabbitMQ StatefulSet은 Fargate 대상이 될 수 없다. |
 | 네트워크 | Amazon VPC CNI 기반이며 대체 CNI 사용 불가 | Calico·Cilium 등 CNI 선택 범위가 제한됨 |
 | 배치 | `topologySpreadConstraints` 미지원, Node Label·Taint 기반 분리 불가. 여러 AZ Subnet을 Profile에 넣어도 균등 분산은 보장되지 않음 | API·SSE·Worker를 Node 단위로 분리하거나 AZ 간 균등 분산하기 어려움 |
 | 가속기 | GPU 미지원 | AWS GPU Node에서 실행할 Embedding Workload에는 사용할 수 없음 |
@@ -618,7 +619,8 @@ Backend·AI 팀은 운영 Cluster에 직접 접속해 정책을 수정하지 않
 | 내부 Workload | API·Consumer·AI API·RabbitMQ 사이에 필요한 Label·Namespace·TCP/UDP 포트 통신만 Allow | 오배포 또는 Pod 침해 시 다른 Workload·데이터 계층으로 영향이 확산되는 범위를 줄임 | Application 요구를 Platform 팀이 검토·반영 |
 | 공통 외부 Egress | Application Pod의 일반 Internet Egress 기본 차단 | 의도하지 않은 외부 의존성, 자격 증명·데이터 유출 경로, 임의 API 호출을 줄임 | Platform 공통 정책 |
 | AI 외부 호출 예외 | AI API만 `api.runpod.ai:443`으로 생성형 모델 요청 허용 | RunPod 호출은 AI API에 필요하지만, `resident-api`·Consumer 등 다른 Workload에는 해당 권한이 필요하지 않음 | AI 요구를 Platform 팀이 승인·반영 |
-| AWS 데이터 계층 | MySQL·Redis·Qdrant·S3 접근을 역할별로 제한 | NetworkPolicy만으로는 충분하지 않으므로 Security Group·NAT·IAM을 함께 적용 | Platform·Application 책임 분리 |
+| 데이터 계층 | Cluster 밖 MySQL·Qdrant·S3 접근을 역할별로 제한 | NetworkPolicy만으로는 충분하지 않으므로 Security Group·NAT·IAM을 함께 적용 | Platform·Application 책임 분리 |
+| Redis 내부 통신 | API·Consumer·SSE Pod에 필요한 Redis 포트 통신만 Allow | 락·Pub/Sub·Rate Limit 경로를 필요한 Workload로만 제한 | Platform 공통 정책 |
 | Node 확장 | Karpenter가 CPU·GPU Node를 추가해도 같은 Pod IP·정책 기준을 자동 적용 | Node가 늘어날 때 예외 경로나 무정책 Pod가 생기지 않도록 함 | CNI·NodePool 공통 설정 |
 
 표의 내부 Workload 통신은 Kubernetes 표준 L3/L4 `NetworkPolicy`로 표현할 수 있다.
@@ -699,7 +701,7 @@ V3의 CNI 선택에서는 다음 두 가지를 함께 비교한다.
 - **Pod IP·전달 경로**: VPC Private IP·VPC 라우팅을 유지할지, 별도 Pod CIDR과 Route·Overlay를 운영할지
 - **정책 기능**: Platform 공통 차단과 AI API의 RunPod 도메인 Egress 예외를 표현할 수 있는지
 
-V3는 기존 AWS VPC 안에서 EKS를 운영하며, ALB·Security Group·NAT·S3와 Cluster 밖 MySQL·Redis·Qdrant에 연결한다. On-premise 또는 Multi-cloud로 Pod 네트워크를 이전해야 하는 요구는 현재 없다.
+V3는 기존 AWS VPC 안에서 EKS를 운영하며, ALB·Security Group·NAT·S3와 Cluster 밖 MySQL·Qdrant에 연결한다. Redis는 Cluster 내부 Stateful Workload로 운영한다. On-premise 또는 Multi-cloud로 Pod 네트워크를 이전해야 하는 요구는 현재 없다.
 
 따라서 Pod도 VPC Private IP를 사용하고 Node 간 Pod 통신은 VPC 라우팅을 사용한다. ALB가 Application Pod에 도달하는 Target 방식은 외부 Ingress 설계에서 비교한다. 별도 Pod CIDR의 Route·Overlay를 추가로 운영하지 않는 방향을 기준으로 후보를 비교한다.
 
@@ -1147,9 +1149,10 @@ ports:
 | AI API | `ai-api` | AI 요청 처리, Qdrant·RunPod 연동 |
 | GPU 처리 | `embedding-service` | Embedding 모델 실행, GPU 사용 |
 | Stateful Broker | RabbitMQ | Chat 요청 Queue 저장·전달, Replica 동기화 |
+| Stateful Runtime | Redis | 채팅 락·SSE Pub/Sub·Rate Limit 처리 |
 | 관측 구성요소 | Metrics·Log·Dashboard 도구 | Cluster 내부 Stateful 운영 여부와 관리형 서비스 사용 여부 |
 
-HTTP API·SSE·AI API는 지속적으로 실행되는 Application Workload다. Consumer는 메시지를 처리하고, RabbitMQ는 Queue 상태를 유지하는 Stateful Workload다. Batch는 필요할 때만 실행 후 종료된다. 이 구분을 기준으로 Pod 하나의 초기 자원값을 정한다.
+HTTP API·SSE·AI API는 지속적으로 실행되는 Application Workload다. Consumer는 메시지를 처리하고, RabbitMQ와 Redis는 상태를 유지하는 Stateful Workload다. Batch는 필요할 때만 실행 후 종료된다. 이 구분을 기준으로 Pod 하나의 초기 자원값을 정한다.
 
 </details>
 
@@ -1169,6 +1172,8 @@ HTTP API·SSE·AI API는 지속적으로 실행되는 Application Workload다. C
 | `ai-api` | CPU `500m`, Memory `1Gi` | CPU `2`, Memory `2Gi` | RunPod 대기와 Qdrant 연동을 수행하는 AI API의 초기 여유다. |
 | `embedding-service` | CPU `2`, Memory `4Gi`, GPU `1` | CPU `2`, Memory `4Gi`, GPU `1` | GPU 한 장을 전용으로 요청하는 시작값이며, 모델·Batch Size 확정 뒤 재측정한다. |
 | RabbitMQ Replica | CPU `1`, Memory `2Gi` | CPU `1`, Memory `2Gi` | Quorum Queue 상태를 유지하는 전용 Workload로, Node 자원 부족 시 축출되지 않도록 동일하게 선언한다. |
+| `prod` Redis | CPU `1`, Memory `1Gi` | CPU `1`, Memory `1Gi` | 채팅 락·SSE Pub/Sub이 Node 자원 압박으로 중단되지 않도록 고정 확보한다. |
+| `staging` Redis | CPU `100m`, Memory `256Mi` | CPU `500m`, Memory `512Mi` | 검증 환경의 단일 Redis 시작값이다. 실제 사용량을 확인해 조정한다. |
 
 GPU는 `nvidia.com/gpu: 1`처럼 `requests`와 `limits`에 동일하게 선언한다. GPU의 실제 Memory 사용량, CPU·Memory 값은 Embedding 모델과 Batch Size가 확정된 뒤 GPU 부하 테스트로 조정한다.
 
@@ -1178,8 +1183,8 @@ QoS Class는 별도로 지정하지 않고, CPU·Memory `requests`와 `limits` �
 
 | QoS | 대상 | 적용 이유 |
 | --- | --- | --- |
-| `Guaranteed` | RabbitMQ, `embedding-service` | Queue 복제 상태와 GPU 모델은 중단·축출 비용이 크다. 필요한 자원을 고정 확보한다. |
-| `Burstable` | API·SSE·Consumer·Batch·AI API | 평시 필요량만 예약하고 필요할 때 limit까지 사용할 수 있게 한다. API·SSE는 HPA로 확장하고, Consumer·Batch는 각 실행 기준에 따라 운영한다. |
+| `Guaranteed` | RabbitMQ, `embedding-service`, `prod` Redis | Queue 복제 상태·GPU 모델·채팅 락과 SSE Pub/Sub은 중단·축출 비용이 크다. 필요한 자원을 고정 확보한다. |
+| `Burstable` | API·SSE·Consumer·Batch·AI API, `staging` Redis | 평시 필요량만 예약하고 필요할 때 limit까지 사용할 수 있게 한다. API·SSE는 HPA로 확장하고, Consumer·Batch는 각 실행 기준에 따라 운영한다. |
 | 사용하지 않음 | `BestEffort` Pod | 자원을 선언하지 않은 Pod는 Node 압박 시 우선 축출될 수 있으므로 사용하지 않는다. |
 
 V3 배포 후에는 Workload별 CPU·Memory 사용량, 지연, 오류·재시작 수를 측정해 `requests`와 `limits`를 조정한다. 따라서 현재 값은 배치와 초기 운영을 위한 기준선이며, 부하 테스트 결과로 더 정확한 값으로 갱신한다.
@@ -1199,7 +1204,7 @@ V3 배포 후에는 Workload별 CPU·Memory 사용량, 지연, 오류·재시작
 <details>
 <summary><strong>10.1. 환경·역할별 Node 구성</strong></summary>
 
-Namespace만 나누면 `staging` Pod와 `prod` Pod가 같은 Worker Node의 자원을 함께 사용한다. V3는 사용자 요청과 RabbitMQ는 환경별로 분리하고, 관측·GPU처럼 공용으로 쓰는 비용이 큰 영역만 공유한다.
+Namespace만 나누면 `staging` Pod와 `prod` Pod가 같은 Worker Node의 자원을 함께 사용한다. V3는 사용자 요청·RabbitMQ·Redis는 환경별로 분리하고, 관측·GPU처럼 공용으로 쓰는 비용이 큰 영역만 공유한다.
 
 #### Node 영역
 
@@ -1209,12 +1214,12 @@ Namespace만 나누면 `staging` Pod와 `prod` Pod가 같은 Worker Node의 자�
 Worker Node 구성
 
 prod
-└─ prod-general     API · SSE · Consumer · AI API · RabbitMQ 3 Replica
+└─ prod-general     API · SSE · Consumer · AI API · RabbitMQ 3 Replica · Redis
                      └─ 기본: Managed Node Group 3대 / 확장: prod Karpenter NodePool
                         RabbitMQ Replica는 서로 다른 Node에 하나씩 배치
 
 staging
-└─ staging-general  staging API · SSE · Consumer · AI API · RabbitMQ 1 Replica
+└─ staging-general  staging API · SSE · Consumer · AI API · RabbitMQ 1 Replica · Redis
                      └─ 기본: 작은 Managed Node Group / 확장: staging Karpenter NodePool
 
 공용
@@ -1225,15 +1230,7 @@ staging
 ```
 
 - `prod`와 `staging`의 일반 Node를 나누어, staging 배포·테스트가 prod API·SSE의 자원을 사용하지 못하게 한다.
-- RabbitMQ는 전용 Node를 만들지 않고 `prod-general`에 배치한다. `podAntiAffinity`로 3 Replica를 서로 다른 Node에 하나씩 둔다.
-- 관측 Node는 Prometheus·Loki가 API·RabbitMQ와 자원을 경쟁하지 않게 분리한다. 장애가 발생한 상황에서도 로그·메트릭 수집과 조회가 함께 밀리지 않도록 하기 위한 기준이다.
 - 관측과 GPU는 두 환경이 함께 사용한다. 특히 GPU는 환경별로 상시 Node를 두지 않고 필요할 때만 생성한다.
-
-#### Node 배치 제한
-
-각 Node 영역에는 환경·역할 Label과 `NoSchedule` Taint를 함께 둔다. Pod는 자신의 환경·역할에 맞는 Label을 선택하고, 같은 Taint를 허용할 때만 해당 Node에 배치된다. 따라서 staging Pod가 `prod-general`에, 일반 Pod가 `observability`·`gpu` Node에 들어가지 않는다.
-
-Cilium은 모든 Node의 네트워크를 구성해야 하므로 모든 Node 영역에 실행한다.
 
 </details>
 
@@ -1349,7 +1346,7 @@ Chat AI 요청은 전체 동시 호출 8건 안에서 AI API로 전달된다. AI
 배치              GPU NodePool만 선택 · GPU 1개 요청
 확장              초기 HPA 미적용
 Node 생성          GPU Pod가 Pending이면 Karpenter가 GPU Node 생성
-Rolling Update    maxSurge: 1 · maxUnavailable: 0
+Rolling Update    maxSurge: 0 · maxUnavailable: 1
 
 종료 유예          terminationGracePeriodSeconds: 120
 Startup           /health · 10초 간격 · 5초 Timeout · 30회 실패까지 대기
@@ -1357,14 +1354,14 @@ Readiness         /health · 10초 간격 · 5초 Timeout · 3회 실패 시 요
 Liveness          /health · 30초 간격 · 5초 Timeout · 3회 실패 시 재시작
 ```
 
-`embedding-service`를 1 Replica로 유지하므로 GPU Node도 평소에는 1대 실행된다. 업데이트 때는 새 Pod를 먼저 Ready 상태로 만든 뒤 기존 Pod를 종료하므로, GPU Node가 일시적으로 최대 2대까지 늘어날 수 있다. Karpenter는 GPU Node를 필요할 때 생성하거나 장애 뒤 교체하지만, 실행 중인 GPU Pod를 자동으로 0개로 줄이지 않는다. 모델·GPU 사용률·처리 시간을 측정한 뒤 GPU 사양과 Replica 확장 기준을 정한다.
+`embedding-service`를 1 Replica로 유지하므로 GPU Node도 평소에는 1대 실행된다. 현재 G 계열 On-Demand 할당량은 4 vCPU이므로 GPU Node도 최대 1대만 생성한다. 업데이트는 기존 Pod를 종료한 뒤 새 Pod를 생성하는 방식으로 진행한다. Karpenter는 GPU Node를 필요할 때 생성하거나 장애 뒤 교체하지만, 실행 중인 GPU Pod를 자동으로 0개로 줄이지 않는다. 모델·GPU 사용률·처리 시간을 측정한 뒤 GPU 사양과 Replica 확장 기준을 정한다.
 
 </details>
 
 <details>
 <summary><strong>10.5. Stateful Workload·저장소·복구 기준</strong></summary>
 
-RabbitMQ와 관측 데이터는 Pod가 교체되어도 유지되어야 한다. 반면 Node 로컬 디스크는 Pod가 다른 Node로 이동하면 함께 사용할 수 없으므로, 상태 데이터는 EBS PVC 또는 S3에 분리한다.
+RabbitMQ와 관측 데이터는 Pod가 교체되어도 유지되어야 한다. 반면 Node 로컬 디스크는 Pod가 다른 Node로 이동하면 함께 사용할 수 없으므로, 상태 데이터는 EBS PVC 또는 S3에 분리한다. Redis의 영속화·PVC 사용 여부는 초기 구현 뒤 별도로 결정한다.
 
 #### 공통 EBS PVC 기준
 
@@ -1389,6 +1386,25 @@ RabbitMQ와 관측 데이터는 Pod가 교체되어도 유지되어야 한다. �
 
 `rabbitmq-headless`는 Replica의 고정 DNS 이름을 제공하고, Application은 일반 Service `rabbitmq`로만 접속한다. Node 한 대가 장애 나면 남은 두 Replica가 과반을 유지하며, StatefulSet은 같은 번호의 Pod와 PVC를 다시 연결한다.
 
+#### Redis
+
+Redis는 `prod`·`staging` Namespace에 각각 배포해 환경의 락·SSE Pub/Sub·Rate Limit 상태가 섞이지 않게 한다.
+
+| 항목 | 초기 기준 |
+| --- | --- |
+| 실행 방식 | 환경별 StatefulSet 1 Pod |
+| 자원 | `prod`: CPU `1` · Memory `1Gi` Guaranteed / `staging`: CPU `100m` · Memory `256Mi` request, CPU `500m` · Memory `512Mi` limit |
+| 저장소 | PVC 없이 메모리 상태로 시작. 재시작 뒤 최종 답변·처리 상태는 MySQL 기준으로 확인 |
+| Service | `redis-headless`는 StatefulSet Pod 주소용, `redis` ClusterIP는 Application 접속·Prometheus 수집용 (`6379`, `9121`) |
+| 접근 허용 | `resident-api`, `manager-api`, `chat-consumer`, `sse-connection`만 TCP `6379` 허용 |
+| 상태 확인 | `redis-cli ping`: Startup 5초 간격·최대 60초, Readiness 5초 간격·3회 실패 시 제외, Liveness 10초 간격·3회 실패 시 재시작 |
+| 관측 | `redis-exporter`의 `9121` 포트를 Prometheus가 수집 |
+| 계획 중단·업데이트 | PDB 없음 · StatefulSet RollingUpdate · 종료 유예 30초 |
+
+Redis 중단 때문에 Application Pod 전체를 재시작하거나 Ready 제외하지 않는다. Redis가 필요한 요청만 실패 처리·재시도하고, SSE 연결은 브라우저 재연결 뒤 MySQL의 최종 결과를 다시 조회한다.
+
+초기 Redis는 단일 Pod 중단을 수용한다. Replica·Sentinel 기반 장애 조치, 영속화 방식과 PVC 사용 여부는 실제 사용량과 장애 영향 확인 뒤 운영 고도화 항목으로 결정한다.
+
 #### 관측 구성·데이터
 
 Prometheus·Loki·Grafana는 `observability` 전용 Managed Node Group에서 실행한다. API·RabbitMQ와 Node 자원을 경쟁하지 않게 해 장애 상황에서도 로그·메트릭을 확인할 수 있도록 한다.
@@ -1400,6 +1416,362 @@ Prometheus·Loki·Grafana는 `observability` 전용 Managed Node Group에서 실
 | Loki 로그: `staging` | S3 | 7일 |
 
 Prometheus는 최근 자원 사용량·지연·Queue 상태를 조회하는 용도로 EBS PVC의 TSDB에 보관한다. 15일 또는 `24Gi` 중 먼저 도달한 기준에 따라 오래된 메트릭부터 정리한다. Loki는 로그와 인덱스를 S3에 저장하고, Loki Compactor가 Namespace별 보관 기간을 적용한다.
+
+</details>
+
+<details>
+<summary><strong>10.6. NodePool 용량·최종 배치 기준</strong></summary>
+
+10.2~10.5에서 Workload별 Replica와 자원 요청량을 정했다. 이 절에서는 `requests × Replica`를 합산해 기본 Node 용량과 Karpenter 확장 상한을 정하고, 각 Workload가 어느 Node 영역에 배치될지 확정한다. `limits`는 Container가 순간적으로 사용할 수 있는 상한이며, Scheduler의 Node 배치 계산에는 사용하지 않는다.
+
+#### `prod` 일반 Workload 요청량
+
+| Workload | Pod당 `requests` | Pod당 `limits` | 평상시 Replica | 최대 Replica | 평상시 요청량 | 최대 요청량 |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| `resident-api` | CPU `500m` · Memory `1Gi` | CPU `1` · Memory `2Gi` | 2 | 8 | CPU `1` · Memory `2Gi` | CPU `4` · Memory `8Gi` |
+| `manager-api` | CPU `500m` · Memory `1Gi` | CPU `1` · Memory `2Gi` | 2 | 12 | CPU `1` · Memory `2Gi` | CPU `6` · Memory `12Gi` |
+| `sse-connection` | CPU `100m` · Memory `256Mi` | CPU `500m` · Memory `512Mi` | 3 | 12 | CPU `300m` · Memory `768Mi` | CPU `1.2` · Memory `3Gi` |
+| `chat-consumer` | CPU `250m` · Memory `512Mi` | CPU `1` · Memory `1Gi` | 1 | 1 | CPU `250m` · Memory `512Mi` | 동일 |
+| `ai-api` | CPU `500m` · Memory `1Gi` | CPU `2` · Memory `2Gi` | 2 | 2 | CPU `1` · Memory `2Gi` | 동일 |
+| RabbitMQ | CPU `1` · Memory `2Gi` | CPU `1` · Memory `2Gi` | 3 | 3 | CPU `3` · Memory `6Gi` | 동일 |
+| `complaint-feedback-batch` | CPU `500m` · Memory `1Gi` | CPU `1` · Memory `2Gi` | 0 | 1 | - | CPU `500m` · Memory `1Gi` |
+| Redis | CPU `1` · Memory `1Gi` | CPU `1` · Memory `1Gi` | 1 | 1 | CPU `1` · Memory `1Gi` | 동일 |
+| **합계** |  |  |  |  | **CPU `7.55` · Memory `14.28Gi`** | **CPU `16.95` · Memory `33.5Gi`** |
+
+`embedding-service`는 GPU NodePool을 사용하므로 일반 Workload 합계에서 제외한다.
+
+#### `staging` 일반 Workload 요청량
+
+`staging`은 고가용성 환경이 아니므로 API·SSE·Consumer·AI API·RabbitMQ를 각각 1 Pod씩 실행하며, 초기에는 HPA를 적용하지 않는다.
+
+| Workload | Replica | `requests` 합계 |
+| --- | ---: | --- |
+| `resident-api` | 1 | CPU `500m` · Memory `1Gi` |
+| `manager-api` | 1 | CPU `500m` · Memory `1Gi` |
+| `sse-connection` | 1 | CPU `100m` · Memory `256Mi` |
+| `chat-consumer` | 1 | CPU `250m` · Memory `512Mi` |
+| `ai-api` | 1 | CPU `500m` · Memory `1Gi` |
+| RabbitMQ | 1 | CPU `1` · Memory `2Gi` |
+| Redis | 1 | CPU `100m` · Memory `256Mi` |
+| **합계** |  | **CPU `2.95` · Memory `6Gi`** |
+
+#### NodePool 용량
+
+| Node 영역 | 기본 용량 | 추가 용량 | 용도 |
+| --- | --- | --- | --- |
+| `prod-general` | `t3a.xlarge` Standard 3대 · 명목 CPU `12` / Memory `48Gi` | Karpenter x86 `m/c` 계열 On-Demand · 최대 CPU `16` / Memory `64Gi` | `prod` 일반 Workload |
+| `staging-general` | `t3a.xlarge` Standard 1대 · 명목 CPU `4` / Memory `16Gi` | Karpenter x86 `m/c` 계열 On-Demand · 최대 CPU `8` / Memory `32Gi` | `staging` 일반 Workload·부하 테스트 |
+| `observability` | `t3a.medium` Standard 1대 · CPU `2` / Memory `4Gi` | 필요 시 상위 사양 검토 | Prometheus·Loki·Grafana |
+| `gpu` | Karpenter `g4dn.xlarge` 최대 1대 · CPU `4` / Memory `16Gi` / T4 GPU 1장 | - | `embedding-service` |
+
+`prod` 평상시 요청량은 기본 MNG의 명목 용량 안에 들어가고, HPA 최대와 Batch가 겹치는 구간은 Karpenter가 추가 Node로 수용한다. Kubernetes는 Node의 명목 CPU를 기준으로 Pod를 배치한다. 다만 `t3a.xlarge` Standard 3대의 지속 CPU 기준선 합계는 CPU `4.8`이므로, 실제 CPU 사용량과 CPU Credit을 확인해 지속 소진 시 기본 MNG를 고정 성능 인스턴스로 변경한다.
+
+#### 최종 Pod 배치 기준
+
+| 대상 | Node 선택 | 분산·보호 기준 |
+| --- | --- | --- |
+| `prod` API·SSE·Consumer·AI API·RabbitMQ·Redis | `environment=prod`, `role=general` Label이 있는 Node | 기본 MNG와 Karpenter Node 모두 허용 |
+| `staging` 일반 Workload·Redis | `environment=staging`, `role=general` Label이 있는 Node | 기본 MNG와 Karpenter Node 모두 허용 |
+| Replica가 2개 이상인 `prod` API·SSE·AI API | `prod-general` | `topologySpreadConstraints`로 Node·AZ에 최대한 분산 |
+| RabbitMQ 3 Replica | `prod-general` | `podAntiAffinity`로 서로 다른 Node에 하나씩 배치 |
+| Prometheus·Loki·Grafana | `role=observability` Label이 있는 Node | `observability` Taint를 허용한 Pod만 배치 |
+| `embedding-service` | `role=gpu` Label이 있는 Node | GPU `1` 요청, `gpu` Taint를 허용한 Pod만 배치 |
+
+환경 분리는 Node Label과 `nodeSelector`로 적용한다. 관측·GPU처럼 일반 Pod가 들어가면 안 되는 전용 Node에는 `NoSchedule` Taint와 해당 Workload의 `toleration`을 함께 적용한다. Cilium과 같은 Node 공통 DaemonSet은 모든 Node 영역에 실행할 수 있도록 예외를 둔다.
+
+</details>
+
+</details>
+
+---
+
+<a name="v3-kubernetes-architecture"></a>
+<details>
+<summary><h2>11. V3 Kubernetes Architecture</h2></summary>
+
+앞 절에서 정한 네트워크, 외부 요청 경로, Workload 실행 단위, Node 배치와 외부 데이터 계층의 관계를 한 그림으로 정리한다.
+
+<img width="1600" alt="V3 Kubernetes Architecture" src="https://github.com/user-attachments/assets/b3309626-2e8b-4d17-90a6-9c4a86343861" />
+
+| 구분 | 구조 요약 |
+| --- | --- |
+| 외부 요청 | Browser → ALB → Ingress → `ClusterIP` Service → Ready Pod IP로 전달한다. |
+| 비동기 AI 요청 | `resident-api` → RabbitMQ → `chat-consumer` → `ai-api` → RunPod 흐름으로 처리하고, 결과는 MySQL·Redis Pub/Sub을 거쳐 SSE로 전달한다. |
+| 실행 환경 | `prod`는 일반 Managed Node Group 3대를 기본 용량으로 두고, `staging`은 1대로 운영한다. 자원이 부족하면 각 환경의 Karpenter NodePool이 추가 Node를 생성한다. |
+| 데이터·관측 | MySQL·Qdrant·S3는 Cluster 밖에서 운영한다. RabbitMQ·Prometheus는 EBS PVC를 사용하고, Loki 로그는 S3에 저장한다. |
+
+Pod 사이 화살표는 **대표 Replica의 통신 흐름**이다. 같은 Workload의 다른 Replica도 동일한 Service·외부 대상과 통신할 수 있으며, 특정 Replica에 역할이 고정되는 구조는 아니다.
+
+</details>
+
+---
+
+<a name="helm-configuration"></a>
+<details>
+<summary><h2>12. Helm Chart·환경별 설정 구조</h2></summary>
+
+11장에서 실행 중인 V3 구조를 정리했다. 이제 같은 Application 구조를 `staging`과 `prod`에 중복 작성하지 않고, 환경별 차이만 분리해 배포할 방법을 정한다.
+
+<details>
+<summary><strong>12.1. 환경별로 무엇을 다르게 관리하는가?</strong></summary>
+
+`staging`은 기능 검증과 개발을 위한 단일 기본 Node 환경이고, `prod`는 실제 사용자 요청을 처리하는 고가용성 환경이다. 두 환경은 Deployment·Service·Probe 같은 **배포 구조는 같게** 유지하되, 아래 값은 분리해야 한다.
+
+| 구분 | `staging` | `prod` |
+| --- | --- | --- |
+| Namespace | `staging` | `prod` |
+| Replica·HPA | 각 Workload 기본 1개 · 초기 HPA 미적용 | API·SSE는 기본 Replica와 HPA 적용, Consumer·AI API·RabbitMQ·Redis는 앞 절의 고정 기준 적용 |
+| 자원·Node 배치 | 검증용 requests·limits · `staging-general` 선택 | 운영 기준 requests·limits · `prod-general`, 관측·GPU NodePool 조건 적용 |
+| 이미지 Tag | 검증 대상 불변 Tag | 검증·승인된 불변 Tag |
+| Ingress | `staging-api.zipsai.co.kr` Host·ALB 규칙 적용 | `api.zipsai.co.kr` Host·ALB 규칙 적용 |
+| 설정·Secret 참조 | staging용 ConfigMap·Parameter Store Secret 참조 | prod용 ConfigMap·Parameter Store Secret 참조 |
+
+</details>
+
+<details>
+<summary><strong>12.2. 환경별 배포 YAML을 어떻게 관리할 것인가?</strong></summary>
+
+12.1의 차이를 환경마다 YAML 전체를 복사해 관리하면, Probe·Service·NetworkPolicy 같은 공통 구조를 바꿀 때 모든 파일을 함께 수정해야 한다. V3에서 의미 있는 후보는 Plain YAML, Kustomize, Helm 세 가지다.
+
+| 방식 | 구성 방식 | 장점 | V3 기준 한계·판단 |
+| --- | --- | --- | --- |
+| Plain YAML | Workload·환경마다 Deployment·Service·HPA YAML을 각각 작성 | 도구와 문법이 가장 단순 | `staging`·`prod`와 API·SSE·Consumer별로 공통 YAML이 빠르게 중복됨 |
+| Kustomize | 공통 Base YAML에 환경별 Overlay·Patch 적용 | Kubernetes 기본 도구로 단순한 환경별 차이를 표현하기 좋음 | Workload별 Command·Ingress·HPA·Node 조건처럼 값의 종류가 늘면 Patch 파일이 많아짐 |
+| Helm | 공통 Template에 Workload·환경별 values를 넣어 렌더링 | 공통 구조와 개별 값을 분리하고, 공식 Add-on Chart도 같은 방식으로 관리 가능 | Template 조건문을 과도하게 늘리면 Chart 자체가 이해하기 어려워짐 |
+
+V3의 Workload는 기본 Deployment 구조를 공유하면서도 Command·Replica·HPA·Ingress·Node 조건이 다르다. Kustomize도 이를 관리할 수 있지만, V3는 공식 Helm Chart를 제공하는 Add-on과 Application의 배포 방식을 하나로 맞추려 한다. 공통 Template에 Workload·환경별 values를 넣고, Argo CD가 이를 그대로 렌더링·동기화하는 Helm 구조가 더 일관적이다.
+
+> **결정**
+>
+> V3의 Application 배포 YAML은 **Helm Chart**로 관리한다.
+>
+> - Application과 Add-on 모두 `Chart + values` 방식으로 관리한다.
+> - Argo CD가 별도 변환 과정 없이 같은 방식으로 렌더링·동기화한다.
+> - Workload별 Chart를 작게 유지해 하나의 거대한 공통 Template과 복잡한 조건문은 만들지 않는다.
+
+</details>
+
+<details>
+<summary><strong>12.3. 배포 책임과 저장소 구조</strong></summary>
+
+Helm Chart를 선택했더라도 모든 YAML을 Cloud·Platform 레포에서 관리할 필요는 없다. Application 팀이 자기 Workload의 실행 값을 관리하고, Cloud·Platform 팀은 여러 Workload가 공유하는 Cluster 기반을 관리해야 변경 책임이 분명해진다.
+
+| 관리 주체 | 관리 범위 |
+| --- | --- |
+| Application 팀 | 자기 Workload의 Helm Chart·환경별 values·Image Tag |
+| Cloud·Platform 팀 | Cilium·ALB Controller·EBS CSI·관측 Add-on, Namespace·RBAC·Cluster 공통 정책 |
+
+`resident-api`·`manager-api`·`sse-connection`·`chat-consumer`의 Chart와 values는 Backend 레포에서 Workload별로 관리한다. `ai-api`·`embedding-service`의 Chart와 values는 별도 AI 레포에서 관리한다.
+
+Application Chart에는 Deployment·Service·HPA·Ingress와 해당 Workload의 `ExternalSecret`처럼 자기 Workload를 실행하기 위한 리소스만 둔다. Namespace, RBAC, Cilium 공통 차단 정책과 Add-on은 Application Chart에 포함하지 않는다.
+
+> **결정**
+>
+> Application 팀은 자기 레포에서 Workload Helm 설정과 Image Tag를 변경하고, Cloud·Platform 팀은 Cluster 공통 기반을 관리한다. Application 팀은 운영 Cluster에 직접 반영하지 않으며, Git 변경을 Cluster에 동기화하는 방식은 다음 Argo CD 설계에서 정한다.
+
+</details>
+
+<details>
+<summary><strong>12.4. Helm·Cloud 레포 기본 구조</strong></summary>
+
+12.1~12.3에서 환경별 차이, Helm 사용 방식, 팀별 책임을 정했다. 이를 실제 Repository 구조로 고정해 Application 배포 설정과 Cluster 공통 기반이 서로 섞이지 않도록 한다. 아래 구조는 설계 기준이며, Template·values의 세부값은 구현 단계에서 작성한다.
+
+#### Backend 레포
+
+```text
+backend-repo/
+└── deploy/helm/
+    ├── charts/
+    │   ├── backend-workload/          # API·SSE·Consumer가 재사용하는 Deployment Chart
+    │   └── complaint-feedback-batch/  # CronJob 전용 Chart
+    └── values/
+        ├── staging/
+        │   ├── resident-api.yaml
+        │   ├── manager-api.yaml
+        │   ├── sse-connection.yaml
+        │   ├── chat-consumer.yaml
+        │   └── complaint-feedback-batch.yaml
+        └── prod/
+            ├── resident-api.yaml
+            ├── manager-api.yaml
+            ├── sse-connection.yaml
+            ├── chat-consumer.yaml
+            └── complaint-feedback-batch.yaml
+```
+
+`backend-workload` Chart는 공통 Deployment·Service·Probe Template만 제공한다. 각 Workload는 자신의 values에서 Image Tag, Command, Replica, HPA, Ingress, 자원·Node 조건, `ExternalSecret` 참조를 정한다.
+
+#### AI 레포
+
+```text
+ai-repo/
+└── deploy/helm/
+    ├── charts/
+    │   ├── ai-api/                    # 일반 CPU Deployment
+    │   └── embedding-service/         # GPU·전용 Node 조건을 가진 Deployment
+    └── values/
+        ├── staging/
+        │   ├── ai-api.yaml
+        │   └── embedding-service.yaml
+        └── prod/
+            ├── ai-api.yaml
+            └── embedding-service.yaml
+```
+
+`ai-api`와 `embedding-service`는 GPU 요청·Node 배치·업데이트 방식이 달라 별도 Chart로 관리한다.
+
+#### Cloud·Platform 레포
+
+```text
+cloud-repo/
+├── infra/                              # IaC: EKS·IAM·Managed Add-on·SQS·EventBridge
+│   ├── eks/
+│   ├── iam/
+│   ├── karpenter/
+│   └── network/
+│
+└── kubernetes/                         # Argo CD가 동기화하는 Kubernetes 선언
+    ├── bootstrap/
+    │   └── root-application.yaml       # 최초 1회 등록하는 시작점
+    ├── argocd/
+    │   ├── Chart.yaml                  # Argo CD 공식 Chart를 참조하는 Wrapper Chart
+    │   └── values.yaml                 # Argo CD 자체 설정값
+    ├── argocd-applications/            # Root Application이 읽는 배포 연결 설정
+    │   ├── cluster/
+    │   │   ├── argocd.yaml             # Argo CD self-managed
+    │   │   ├── platform.yaml
+    │   │   ├── addons.yaml
+    │   │   ├── stateful.yaml
+    │   │   └── monitoring.yaml
+    │   ├── staging/
+    │   │   ├── resident-api.yaml       # Backend 레포 Chart·staging values → staging Namespace
+    │   │   ├── manager-api.yaml
+    │   │   ├── sse-connection.yaml
+    │   │   ├── chat-consumer.yaml
+    │   │   └── ai-api.yaml             # AI 레포 Chart·staging values → staging Namespace
+    │   └── prod/
+    │       ├── resident-api.yaml       # Backend 레포 Chart·prod values → prod Namespace
+    │       ├── manager-api.yaml
+    │       ├── sse-connection.yaml
+    │       ├── chat-consumer.yaml
+    │       ├── complaint-feedback-batch.yaml
+    │       ├── ai-api.yaml             # AI 레포 Chart·prod values → prod Namespace
+    │       └── embedding-service.yaml
+    ├── addons/
+    │   ├── cilium/                     # Chart.yaml + values.yaml
+    │   ├── aws-load-balancer-controller/
+    │   ├── karpenter/
+    │   └── external-secrets/
+    ├── platform/                       # 자체 Chart: Namespace·RBAC·Cilium 공통 정책
+    ├── stateful/
+    │   ├── rabbitmq/                   # Chart.yaml + values.yaml
+    │   └── redis/
+    └── monitoring/
+        ├── kube-prometheus-stack/      # Chart.yaml + values.yaml
+        ├── loki/
+        └── alloy/
+```
+
+| 경로 | 관리 대상 |
+| --- | --- |
+| `infra/` | IaC로 생성하는 AWS 자원. EKS·IAM·Managed Add-on·Karpenter SQS를 관리한다. |
+| `addons/`·`stateful/`·`monitoring/` | 제품별 Helm Chart. 공식 Chart와 V3 전용 `values.yaml`을 함께 관리한다. |
+| `platform/` | Namespace·RBAC·Cilium 공통 정책을 만드는 자체 Chart. 세부 리소스는 구현 전에 확정한다. |
+| `bootstrap/` | 최초 한 번 `root-application.yaml`을 Cluster에 등록하는 시작점이다. |
+| `argocd-applications/` | Argo CD가 읽는 배포 연결 설정. `cluster/`는 공통 기반, `staging/`·`prod/`는 각 팀 레포의 Chart·values를 해당 Namespace에 연결한다. |
+
+Application Chart와 values는 Backend·AI 레포에만 둔다. Cloud 레포에는 이를 어느 환경에 배포할지만 선언한다.
+
+> **결정**
+>
+> V3는 Application 레포와 Cloud·Platform 레포를 분리한다. Backend는 공통 Workload Chart를 values별로 재사용하고, AI는 실행 특성에 따라 Chart를 분리한다. AWS 기반 자원은 IaC로, Kubernetes 배포 선언은 Helm·Argo CD로 관리한다.
+
+</details>
+
+</details>
+
+---
+
+<details>
+<summary><h2>13. Argo CD 동기화·배포 운영 기준</h2></summary>
+
+12장에서는 Helm Chart의 위치와 Application별 책임 범위를 정했다. 이제 Git의 원하는 상태를 Argo CD가 언제 실제 EKS에 반영할지 정한다. 같은 변경이라도 검증 환경과 실제 사용자 요청을 처리하는 운영 환경에 동일한 반영 규칙을 적용하지 않는다.
+
+<details>
+<summary><strong>13.1. 환경별 동기화 정책</strong></summary>
+
+| 환경 | Git 기준 | 동기화 방식 | 이유 |
+| --- | --- | --- | --- |
+| `staging` | `staging` 브랜치 | CI 성공·PR 병합 뒤 자동 Sync | 변경된 Image Tag·Chart·values를 빠르게 검증한다. |
+| `prod` | `main` 브랜치 | OutOfSync 상태로 대기 후 수동 Sync | 실제 API·SSE 요청에 영향을 주므로 staging 결과와 Argo CD diff를 확인한 뒤 반영한다. |
+
+> **결정**
+>
+> V3는 `staging` Application에 자동 Sync를 적용하고, `prod` Application은 Platform 운영자의 수동 Sync로 반영한다.
+
+</details>
+
+<details>
+<summary><strong>13.2. Application 권한 경계</strong></summary>
+
+`AppProject`는 Argo CD Application이 읽을 수 있는 Git 레포, 배포할 수 있는 Cluster·Namespace, 생성할 수 있는 Kubernetes 리소스 종류를 제한하는 Argo CD 내부 경계다. Kubernetes RBAC을 대체하지는 않지만, 잘못된 Application 설정이 다른 환경이나 Cluster 공통 자원을 변경하는 일을 막는다.
+
+| AppProject | 허용 Git 레포 | 배포 범위 | 제한 |
+| --- | --- | --- | --- |
+| `platform` | Cloud 레포 | `argocd`·`kube-system` 등 운영 Namespace와 허용된 Cluster 범위 리소스 | Cilium·Karpenter·RBAC·Namespace 같은 공통 기반만 관리 |
+| `apps-staging` | Backend·AI 레포 | `staging` Namespace | Namespace 범위 Application 리소스만 배포 |
+| `apps-prod` | Backend·AI 레포 | `prod` Namespace | Namespace 범위 Application 리소스만 배포 |
+
+Backend·AI Application은 `Deployment`·`Service`·`HPA`·`Ingress`처럼 자기 Workload에 필요한 Namespace 리소스만 생성한다. `Namespace`, `ClusterRole`, `NodePool`처럼 Cluster 전체에 영향을 주는 리소스는 `platform`만 관리한다.
+
+> **결정**
+>
+> V3는 `platform`, `apps-staging`, `apps-prod` AppProject를 분리한다. Application 팀의 Chart는 자기 환경 Namespace 안에서만 배포하고, Cloud·Platform 팀만 Cluster 공통 리소스를 변경한다.
+
+</details>
+
+<details>
+<summary><strong>13.3. 검증 Image Tag의 prod 승격</strong></summary>
+
+prod에서는 새 이미지를 다시 빌드하지 않는다. staging에서 배포·검증한 동일 Image Tag만 `main` 브랜치의 prod values로 옮긴다.
+
+```text
+CI 이미지 빌드 · ECR Push · 고유 Tag 생성
+        ↓
+CI가 staging values의 Image Tag 변경 PR 생성
+        ↓
+staging PR 병합 · staging 자동 Sync
+        ↓
+기본 API·SSE 동작 확인
+        ↓
+같은 Tag를 main의 prod values에 반영하는 PR
+        ↓
+main 병합 · prod OutOfSync
+        ↓
+Platform 운영자 수동 Sync
+```
+
+> **결정**
+>
+> CI는 변경 불가 Image Tag를 생성한다. staging 검증을 통과한 동일 Tag만 prod values에 반영하며, prod에서는 해당 Tag를 다시 빌드하지 않는다.
+
+</details>
+
+<details>
+<summary><strong>13.4. Rollback·상태 불일치 대응</strong></summary>
+
+Argo CD 배포의 기준은 Git에 선언된 상태다. 문제가 생겼을 때 Argo CD 화면에서만 이전 Revision으로 되돌리지 않고, values의 Image Tag 또는 설정을 Git revert로 이전 상태로 복구한다.
+
+| 상황 | 대응 |
+| --- | --- |
+| staging 배포 문제 | staging values 변경을 revert한다. 자동 Sync가 이전 상태를 반영한다. |
+| prod 배포 문제 | prod values 변경을 revert한 PR을 병합하고, Platform 운영자가 이전 상태로 수동 Sync한다. |
+| Cluster에서 직접 변경 발생 | Argo CD가 OutOfSync를 표시한다. 긴급 조치가 아니면 Git 선언으로 되돌리고, 긴급 조치라면 원인을 해결한 뒤 Git에도 같은 변경을 반영한다. |
+| Sync 실패·Degraded 상태 | Argo CD diff·Event·Pod 상태를 확인하고, 수정 PR을 병합한 뒤 다시 Sync한다. |
+
+> **결정**
+>
+> V3의 배포와 Rollback은 Git 변경 이력으로 관리한다. Application Workload는 `kubectl apply`로 직접 변경하지 않으며, 긴급 조치도 사후에 Git 선언 상태와 일치시킨다.
 
 </details>
 
