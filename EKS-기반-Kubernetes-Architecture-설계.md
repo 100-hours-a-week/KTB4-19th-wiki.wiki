@@ -1487,7 +1487,7 @@ Prometheus는 최근 자원 사용량·지연·Queue 상태를 조회하는 용�
 
 앞 절에서 정한 네트워크, 외부 요청 경로, Workload 실행 단위, Node 배치와 외부 데이터 계층의 관계를 한 그림으로 정리한다.
 
-<img width="1254" height="633" alt="image" src="https://github.com/user-attachments/assets/4fbb75e2-798e-452e-970e-0e766287c669" />
+<img width="1354" height="633" alt="image" src="https://github.com/user-attachments/assets/4fbb75e2-798e-452e-970e-0e766287c669" />
 
 
 | 구분 | 구조 요약 |
